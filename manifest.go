@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Package connectorprotocol defines the independently implementable NCP v1 contract (1.2).
+// Package connectorprotocol defines the independently implementable NCP v1 contract (1.3).
 package connectorprotocol
 
 import (
@@ -14,8 +14,8 @@ import (
 	"unicode/utf8"
 )
 
-const Version = "1.2.0"
-const ProtocolMinor = 2
+const Version = "1.3.0"
+const ProtocolMinor = 3
 
 const InstanceHeader = "X-Nilo-Connector-Instance"
 const LeaseSeconds = 90
@@ -68,6 +68,10 @@ func (m Manifest) Validate() error {
 			if m.Protocol.Minor < 1 {
 				return fmt.Errorf("capability requires NCP 1.1: %s", capability)
 			}
+		case "agent.delegation", "notify", "automation.wakeup", "space.items", "space.context":
+			if m.Protocol.Minor < 3 {
+				return fmt.Errorf("capability requires NCP 1.3: %s", capability)
+			}
 		default:
 			return fmt.Errorf("unsupported connector capability: %s", capability)
 		}
@@ -105,4 +109,4 @@ func (m Manifest) Digest() string {
 }
 
 // Capabilities is the versioned, vendor-independent grant vocabulary.
-var Capabilities = []string{"channel.receive", "channel.send", "channel.stream", "conversation.create", "profile.write", "channel.attachments", "channel.metadata", "channel.interactions", "runtime.manage", "native.sessions", "coding.sessions", "coding.actions", "coding.approvals", "files.read", "files.write", "media.generate", "questions", "stickers"}
+var Capabilities = []string{"channel.receive", "channel.send", "channel.stream", "conversation.create", "profile.write", "channel.attachments", "channel.metadata", "channel.interactions", "runtime.manage", "native.sessions", "coding.sessions", "coding.actions", "coding.approvals", "files.read", "files.write", "media.generate", "questions", "stickers", "agent.delegation", "notify", "automation.wakeup", "space.items", "space.context"}

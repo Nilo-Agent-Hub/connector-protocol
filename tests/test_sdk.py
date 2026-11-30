@@ -366,7 +366,7 @@ class RuntimeCapabilityTests(unittest.TestCase):
     vectors = json.loads((Path(__file__).resolve().parent / "vectors" / "runtime-capabilities.json").read_text(encoding="utf-8"))
 
     def test_version_and_protocols(self):
-        self.assertEqual(VERSION, "1.2.0")
+        self.assertEqual(VERSION, "1.3.0")
         self.assertIn({"major": 1, "minor": 2}, SUPPORTED_PROTOCOLS)
 
     def test_shared_vectors(self):

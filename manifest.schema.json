@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Nilo Connector Protocol declaration (1.0 / 1.1 / 1.2)",
+  "title": "Nilo Connector Protocol declaration (1.0 / 1.1 / 1.2 / 1.3)",
   "description": "Hub approval declaration, not a package installer manifest or an attestation of trust. The name must additionally have no leading/trailing Unicode whitespace; the server enforces that rule.",
   "type": "object",
   "additionalProperties": false,
@@ -47,7 +47,8 @@
           "enum": [
             0,
             1,
-            2
+            2,
+            3
           ]
         }
       }
@@ -55,7 +56,7 @@
     "capabilities": {
       "type": "array",
       "minItems": 2,
-      "maxItems": 17,
+      "maxItems": 23,
       "uniqueItems": true,
       "items": {
         "enum": [
@@ -76,7 +77,12 @@
           "files.write",
           "media.generate",
           "questions",
-          "stickers"
+          "stickers",
+          "agent.delegation",
+          "notify",
+          "automation.wakeup",
+          "space.items",
+          "space.context"
         ]
       },
       "allOf": [
@@ -117,6 +123,50 @@
                 "channel.stream",
                 "conversation.create",
                 "profile.write"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "protocol": {
+            "properties": {
+              "minor": {
+                "enum": [
+                  1,
+                  2
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "capabilities": {
+            "items": {
+              "enum": [
+                "channel.receive",
+                "channel.send",
+                "channel.stream",
+                "conversation.create",
+                "profile.write",
+                "channel.attachments",
+                "channel.metadata",
+                "channel.interactions",
+                "runtime.manage",
+                "native.sessions",
+                "coding.sessions",
+                "coding.actions",
+                "coding.approvals",
+                "files.read",
+                "files.write",
+                "media.generate",
+                "questions",
+                "stickers"
               ]
             }
           }

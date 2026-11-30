@@ -28,6 +28,11 @@ export const connectorCapabilityLabels: Readonly<Record<string, string>> = {
   'files.write': '传输文件到授权工作区',
   'media.generate': '使用已配置的图片和语音服务',
   'questions': '提问并接收用户回答',
+  'agent.delegation': '委派任务给其他 Agent',
+  'notify': '向负责人发送通知',
+  'automation.wakeup': '安排后续提醒',
+  'space.items': '处理空间事项',
+  'space.context': '读取与更新空间上下文',
   'stickers': '使用与注册贴纸',
 };
 
