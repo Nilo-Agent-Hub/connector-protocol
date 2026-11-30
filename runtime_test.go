@@ -89,7 +89,7 @@ func TestProtocolMinorTwoAccepted(t *testing.T) {
 	if err := m.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	m.Protocol.Minor = 3
+	m.Protocol.Minor = ProtocolMinor + 1
 	if m.Validate() == nil {
 		t.Fatal("future minor accepted")
 	}

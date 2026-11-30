@@ -25,8 +25,8 @@ import urllib.request
 import uuid
 
 
-VERSION = "1.2.0"
-SUPPORTED_PROTOCOLS = ({"major": 1, "minor": 0}, {"major": 1, "minor": 1}, {"major": 1, "minor": 2})
+VERSION = "1.3.0"
+SUPPORTED_PROTOCOLS = ({"major": 1, "minor": 0}, {"major": 1, "minor": 1}, {"major": 1, "minor": 2}, {"major": 1, "minor": 3})
 RUNTIME_MODEL_SCOPES = ("draft", "conversation", "defaults")
 # Compatibility contract ids, not Connector identities or arbitrary settings namespaces.
 # Kept in this standalone SDK module so existing copied SDKs and zipapps remain self-contained.

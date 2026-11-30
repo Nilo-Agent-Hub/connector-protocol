@@ -1,6 +1,6 @@
-# Nilo Connector Protocol 1.2 — hub-http-v1
+# Nilo Connector Protocol 1.3 — hub-http-v1
 
-This document describes the implemented NCP 1.2 profile with text channels and capability-gated extensions. An
+This document describes the implemented NCP 1.3 profile with text channels and capability-gated extensions. An
 independent executable can connect without importing Hub or Link internals or
 being added to a vendor allowlist. The declaration, examples and Python reference
 client in this directory are MIT licensed; implementations may remain proprietary.
@@ -11,6 +11,15 @@ executable and give it one agent's credential. A connector translates this API
 to its upstream agent. A channel is a stable Hub conversation ID. Native upstream
 session IDs are opaque identities in the optional native/coding extensions;
 vendor implementation details remain inside each Connector.
+
+### Optional host tools (1.3)
+
+Each key in `tools/catalog.json` is a manifest capability. Declaring one
+requires exposing all its listed tools with the packaged names, descriptions
+and input schemas when the runtime grants access and the call context supports
+them. A declaration does not grant access. An absent declaration means support
+is unknown; hosts may fall back to a known connector list. Earlier manifests
+remain valid. This addition does not change tool calls or item state transitions.
 
 ### Agent families and access channels
 
