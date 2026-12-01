@@ -382,5 +382,67 @@
         "additionalProperties": false
       }
     }
+  ],
+  "turn.artifacts": [
+    {
+      "name": "agent_hub_present_files",
+      "description": "Declare deliverable files produced in this turn (images, GIFs, Markdown reports, documents or archives) so the user can preview and download them from this reply's turn-files list, including remotely. Always use this tool instead of relying on bare local paths in prose or dumping raw file contents. Files up to the host snapshot limit become immutable Hub snapshots (Markdown reports automatically bundle referenced local images); larger files register as live references when supported. Multiple calls in one turn merge onto the turn's reply without posting separate chat bubbles. Returns canonical attachment URLs you may also link or embed in your reply.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "description": "Deliverable files from this turn to present to the user.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "Local file path inside the bound project workspace or this session's artifact directory."
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160,
+                  "description": "Optional short human-readable title for the artifact."
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "report",
+                    "preview",
+                    "deliverable",
+                    "data",
+                    "interactive"
+                  ],
+                  "description": "Semantic role of the artifact; 'interactive' is reserved for future sandboxed interactive views."
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "snapshot",
+                    "reference"
+                  ],
+                  "description": "Delivery mode: 'auto' (default) uploads immutable snapshots up to the host limit and falls back to live references for larger files."
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "additionalProperties": false
+      }
+    }
   ]
 }
