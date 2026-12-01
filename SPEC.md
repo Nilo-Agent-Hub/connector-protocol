@@ -21,6 +21,14 @@ them. A declaration does not grant access. An absent declaration means support
 is unknown; hosts may fall back to a known connector list. Earlier manifests
 remain valid. This addition does not change tool calls or item state transitions.
 
+`turn.artifacts` publishes `agent_hub_present_files`, letting an agent explicitly
+declare deliverable files for the current turn. Connectors upload small files
+and Markdown reports (bundling referenced local images) via `POST /api/attachments`
+when `channel.attachments` is approved, fall back to `files.write` live references
+for oversized files when available, and bind the resulting `attachmentIds` onto
+the turn's reply without emitting separate standalone chat messages. The `role`
+field reserves `"interactive"` for future sandboxed interactive artifact views.
+
 ### Agent families and access channels
 
 An Agent family (for example Codex) is presentation and legacy compatibility
@@ -185,7 +193,10 @@ by the connector. PostgreSQL tenant isolation applies to all data access.
 Text must be nonblank. Streaming starts with a nonblank POST and `streaming:true`.
 The base text profile supplies the **entire current text** on PATCH; finish with
 `{text:"complete reply",streaming:false}`. NCP 1.1 additionally accepts `delta`.
-`process`, `kind` and `runtimeActivity` require `channel.metadata`;
+PATCH may also include `attachmentIds` (requires `channel.attachments`), which
+idempotently merges agent-owned attachments onto the message without removing
+existing attachments so streaming connectors can bind turn artifacts to the
+finalized reply. `process`, `kind` and `runtimeActivity` require `channel.metadata`;
 `final` and unlisted implementation fields are not accepted.
 Send stream patches serially: this full-text profile has no revision precondition
 or out-of-order merge guarantee. Replaying an old patch after a newer patch can

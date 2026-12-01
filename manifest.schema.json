@@ -56,7 +56,7 @@
     "capabilities": {
       "type": "array",
       "minItems": 2,
-      "maxItems": 23,
+      "maxItems": 24,
       "uniqueItems": true,
       "items": {
         "enum": [
@@ -82,7 +82,8 @@
           "notify",
           "automation.wakeup",
           "space.items",
-          "space.context"
+          "space.context",
+          "turn.artifacts"
         ]
       },
       "allOf": [
