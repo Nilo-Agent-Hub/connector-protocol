@@ -176,7 +176,7 @@ Hub display metadata; implementations should ignore unknown response fields.
 | --- | --- | --- |
 | `GET /api/connector/profile` | No body | Current agent profile |
 | `GET /api/connector/inbox` | `wait=0..20`, `pollId=<durable UUID>` | 200 `{deliveries:[…],protocolVersion:1,agent:{id:…},maintenance:false}` |
-| `POST /api/connector/deliveries/{id}/ack` | `{ok:boolean,error?:string,uncertain?:boolean}` | 204 |
+| `POST /api/connector/deliveries/{id}/ack` | `{ok:boolean,error?:string,uncertain?:boolean,requeue?:boolean,claimKey?:string}` (`requeue` requires `coding.sessions`) | 204 |
 | `POST /api/connector/conversations/{id}/messages` | `{text:string,clientMessageId:string,streaming?:boolean}` | 201 message |
 | `PATCH /api/connector/messages/{id}` | `{text:string,streaming?:boolean}`; requires `channel.stream` | 200 message |
 | `POST /api/connector/conversations` | `{title:string,clientConversationId?:string}`; requires `conversation.create` | 201 conversation |
@@ -189,6 +189,53 @@ chat messages in `history`, oldest first. A poll returns at most ten deliveries.
 The connector may only ACK its own agent's deliveries and send/patch messages
 in conversations belonging to that same agent. Tenant IDs are never supplied
 by the connector. PostgreSQL tenant isolation applies to all data access.
+
+### Claim-scoped delivery acknowledgement and strict mode
+
+`POST /api/connector/deliveries/{id}/ack` supports four settlement paths:
+`accepted` (`ok:true`), `rejected` (`ok:false, uncertain:false`), `uncertain`
+(`ok:false, uncertain:true`), and `requeue` (`requeue:true`, requires
+`coding.sessions`, mutually exclusive with `ok` and `uncertain`).
+
+- **When `claimKey` is required (strict mode)**:
+  - Unswitched legacy enrollments may omit `claimKey` for backward compatibility.
+  - Strict mode applies whenever the Hub enrollment has switched to claim-scoped
+    settlement (`claimScopedAckRequired:true`), the active claim was recorded
+    under strict mode (`strictClaimAck:true`), or the caller sends
+    `X-Agent-Hub-Require-Claim-Key: 1`. Before switching an enrollment to strict
+    mode, Link Core must verify Hub advertises
+    `capabilities.conditionalClaimAck:true`.
+  - In strict mode, **all four settlement paths** (`accepted`, `rejected`,
+    `uncertain`, and `requeue`) **must** supply `claimKey` equal to the original
+    claim identifier (`pollId` for inbox claims or `clientRequestId` for coding
+    queue claims). Hub rejects any strict-mode request omitting `claimKey` with
+    `409` (`error:"claim_key_required"`) without mutating the delivery or active
+    claim member.
+- **Transactional member fencing**:
+  - When `claimKey` is supplied, Hub locks the delivery and the matching
+    `(agent_id, request_id=claimKey, delivery_id)` claim member in the same
+    transaction. Settlement succeeds only if that claim member is still
+    `dispatched` and matches the delivery's current `dispatched_at` (or is an
+    idempotent replay of the exact same outcome, preserving `rejected` vs
+    `uncertain` distinction and matching `requeue`). A late ACK or late
+    `requeue` from an earlier claim never settles, requeues, or alters a newer
+    claim's active delivery or member record.
+- **Required client behavior on rejection**:
+  - **`409 conflict`** on a claim-scoped ACK or `requeue`: the referenced claim
+    member is expired, requeued, superseded by a newer claim, or already settled
+    with a conflicting outcome. The client **must not** strip `claimKey` and
+    retry, **must not** re-execute the native input, and **must not** flip the
+    outcome; it must retire the stale outbox item as conflict-audited and, if
+    state reconciliation is needed, query `POST /api/connector/claims/recover`
+    under the original `claimKey`.
+  - **`409 claim_key_required`**: the enrollment requires strict claim-scoped
+    settlement and the request omitted `claimKey`. The client **must not** treat
+    the delivery as settled; it must attach the durably stored original
+    `claimKey` or stop automatic dispatch if the original claim identity was
+    lost.
+  - **`204`**: accepted or idempotently converged (including a duplicate
+    `requeue` carrying the original `claimKey` after a newer claim has already
+    dispatched the delivery). The client may retire the outbox item cleanly.
 
 Text must be nonblank. Streaming starts with a nonblank POST and `streaming:true`.
 The base text profile supplies the **entire current text** on PATCH; finish with
