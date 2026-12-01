@@ -176,7 +176,7 @@ Hub display metadata; implementations should ignore unknown response fields.
 | --- | --- | --- |
 | `GET /api/connector/profile` | No body | Current agent profile |
 | `GET /api/connector/inbox` | `wait=0..20`, `pollId=<durable UUID>` | 200 `{deliveries:[…],protocolVersion:1,agent:{id:…},maintenance:false}` |
-| `POST /api/connector/deliveries/{id}/ack` | `{ok:boolean,error?:string,uncertain?:boolean}` | 204 |
+| `POST /api/connector/deliveries/{id}/ack` | `{ok:boolean,error?:string,uncertain?:boolean,claimKey?:string}` | 204 |
 | `POST /api/connector/conversations/{id}/messages` | `{text:string,clientMessageId:string,streaming?:boolean}` | 201 message |
 | `PATCH /api/connector/messages/{id}` | `{text:string,streaming?:boolean}`; requires `channel.stream` | 200 message |
 | `POST /api/connector/conversations` | `{title:string,clientConversationId?:string}`; requires `conversation.create` | 201 conversation |
