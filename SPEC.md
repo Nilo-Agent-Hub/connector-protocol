@@ -82,10 +82,46 @@ are individually enforced by Hub:
 | `profile.write` | Update this agent's display name and built-in avatar/emoji |
 
 A declaration is an access request. The owner reviews the exact declaration
-during pairing. Its ID, name, version, protocol and capability set are immutable
-for that paired identity. A different version or permission set requires a new
-pairing. Capability order has no meaning. Rotating/revoking the message token
-does not remove the approved declaration or convert it to an unrestricted agent.
+during pairing. Its `id` and `name` are immutable for that paired identity.
+Capability order has no meaning. Rotating/revoking the message token does not
+remove the approved declaration or convert it to an unrestricted agent.
+
+### Declaration upgrades
+
+A paired identity keeps its agent, credentials and conversations across these
+declaration changes:
+
+| Change | Rule |
+| --- | --- |
+| `version` only | Accepted at handshake without new approval. Hub replaces the stored declaration only while the agent has no active work; otherwise it answers 409 `connector_instance_busy` and the connector retries later. |
+| Higher protocol minor and/or added capabilities | Requires explicit owner approval of the exact new declaration (see below). |
+| Different `id`, `name` or protocol major, lower protocol minor, or any removed capability | Not an upgrade. Requires a new pairing. |
+
+An upgrade request carries the complete candidate declaration. How it reaches
+Hub is implementation-defined; it must arrive over an authenticated management
+channel of the host that will run the candidate, never through a message token.
+Hub rejects a request that is not a valid upgrade under the table above.
+
+The owner sees the capabilities added by the candidate, in readable terms, and
+approves or rejects it. Hub records who decided and when. A rejection leaves the
+current declaration unchanged.
+
+After approval the agent has two approved declarations: the **current** one and
+the approved **candidate**. A handshake must match one of them exactly, and each
+lease is limited to the capabilities of the declaration it handshook with. A
+lease from the current declaration never gains the candidate's capabilities.
+This lets a failed candidate roll back to the previous package with its original
+declaration.
+
+Hub promotes the candidate to current only after the host confirms that the
+candidate is stably running (for example, it is the running version after its
+host's update flow finished). The previous declaration is then retired, and
+handshakes with it fail with 403 `connector_approval_mismatch`. If the host
+reports that the candidate failed and the previous package is running again,
+Hub ends the trial: the candidate approval is discarded and must be requested
+again. At most one candidate may be pending or approved per agent; a newer
+request replaces an unapproved one and is refused while an approved candidate
+is on trial.
 
 ## Pairing
 
@@ -175,7 +211,7 @@ Hub display metadata; implementations should ignore unknown response fields.
 | Request | Body / parameters | Result |
 | --- | --- | --- |
 | `GET /api/connector/profile` | No body | Current agent profile |
-| `GET /api/connector/inbox` | `wait=0..20`, `pollId=<durable UUID>` | 200 `{deliveries:[…],protocolVersion:1,agent:{id:…},maintenance:false}` |
+| `GET /api/connector/inbox` | `wait=0..20`, `pollId=<durable UUID>`, optional `limit=1..10` | 200 `{deliveries:[…],protocolVersion:1,agent:{id:…},maintenance:false}` |
 | `POST /api/connector/deliveries/{id}/ack` | `{ok:boolean,error?:string,uncertain?:boolean,requeue?:boolean,claimKey?:string}` (`requeue` requires `coding.sessions`) | 204 |
 | `POST /api/connector/conversations/{id}/messages` | `{text:string,clientMessageId:string,streaming?:boolean}` | 201 message |
 | `PATCH /api/connector/messages/{id}` | `{text:string,streaming?:boolean}`; requires `channel.stream` | 200 message |
@@ -185,7 +221,12 @@ Hub display metadata; implementations should ignore unknown response fields.
 
 Each delivery contains `id`, `conversation` (including its stable `id`),
 `message` (including `id`, `text`, `role`, `seq`) and up to 40 prior delivered
-chat messages in `history`, oldest first. A poll returns at most ten deliveries.
+chat messages in `history`, oldest first. A poll returns at most ten deliveries,
+or at most `limit` when given. A client that grants its consumer a bounded number
+of in-flight deliveries should pass the remaining number as `limit` instead of
+holding surplus claims. Send `limit` only when Hub advertises
+`capabilities.inboxClaimLimit:true`; older Hubs reject it with 400
+`connector_extension_unsupported`. Out-of-range values are 400 `validation_error`.
 The connector may only ACK its own agent's deliveries and send/patch messages
 in conversations belonging to that same agent. Tenant IDs are never supplied
 by the connector. PostgreSQL tenant isolation applies to all data access.
@@ -905,6 +946,18 @@ settled. Reusing it replays still-dispatched, unacknowledged deliveries from tha
 batch. Acknowledged deliveries are excluded. New keys only claim pending work;
 they do not automatically recover a batch associated with a lost poll ID.
 
+A client that persisted a `pollId` (or coding queue `clientRequestId`) but
+cannot tell whether its claim request ever reached Hub may **seal** it:
+`POST /api/connector/claims/recover` with the original key and `seal:true`.
+In one transaction Hub either returns the existing claim's receipt unchanged,
+or, if no claim exists under that key, records an empty claim for it and
+returns an empty receipt. Any later claim request carrying the sealed key,
+including a delayed copy of the original, then returns that empty batch and
+claims nothing. Sealing never settles, requeues or alters deliveries of other
+claims. Send `seal` only when Hub advertises `capabilities.claimRecoverySeal:true`.
+Use it to retire an in-doubt key before handing claiming to another owner; a
+key that is merely being retried should be retried, not sealed.
+
 Hub expires pending or dispatched NCP deliveries after 300 seconds, measured
 from dispatch when dispatched, otherwise from creation. Heartbeats do not extend
 this delivery deadline. For long work, persist upstream acceptance and ACK
@@ -954,7 +1007,8 @@ An operation racing lease expiry may also fail through its existing endpoint's
 401/409/500 error path; it does not acquire permission to bypass fencing. Stop
 using retired credentials/instances; do not retry them indefinitely. Retry
 transport failures using the same durable operation identifiers. A new
-capability or minor version needs explicit Hub support before it can be paired.
+capability or minor version needs explicit Hub support before it can be paired
+or approved as a declaration upgrade.
 
 Existing official connectors keep their existing compatibility profiles and
 credentials. NCP capabilities are separate from vendor/AgentKind enums: new
