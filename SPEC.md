@@ -946,6 +946,18 @@ settled. Reusing it replays still-dispatched, unacknowledged deliveries from tha
 batch. Acknowledged deliveries are excluded. New keys only claim pending work;
 they do not automatically recover a batch associated with a lost poll ID.
 
+A client that persisted a `pollId` (or coding queue `clientRequestId`) but
+cannot tell whether its claim request ever reached Hub may **seal** it:
+`POST /api/connector/claims/recover` with the original key and `seal:true`.
+In one transaction Hub either returns the existing claim's receipt unchanged,
+or, if no claim exists under that key, records an empty claim for it and
+returns an empty receipt. Any later claim request carrying the sealed key,
+including a delayed copy of the original, then returns that empty batch and
+claims nothing. Sealing never settles, requeues or alters deliveries of other
+claims. Send `seal` only when Hub advertises `capabilities.claimRecoverySeal:true`.
+Use it to retire an in-doubt key before handing claiming to another owner; a
+key that is merely being retried should be retried, not sealed.
+
 Hub expires pending or dispatched NCP deliveries after 300 seconds, measured
 from dispatch when dispatched, otherwise from creation. Heartbeats do not extend
 this delivery deadline. For long work, persist upstream acceptance and ACK
