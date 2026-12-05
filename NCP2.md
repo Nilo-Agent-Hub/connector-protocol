@@ -1,0 +1,485 @@
+# Nilo Connector Protocol 2.0 (draft)
+
+Status: **draft, normative once tagged `v2.0.0`**. NCP 2 replaces the
+NCP 1.x `hub-http-v1` transport. NCP 2 does not keep NCP 1.x compatibility:
+a Hub that serves NCP 2 does not serve `/api/connector/*`, and an NCP 2
+host does not call it. Manifest, declaration, approval and pairing rules in
+`SPEC.md` (sections "Declaration and approval" and "Pairing") still apply
+unchanged. Every other section of `SPEC.md` is superseded by this document.
+
+The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+
+## 1. Goals
+
+1. **Idle costs nothing.** A connected host with no work and no state change
+   sends only keepalives. Keepalives are never persisted.
+2. **Push, not poll.** Work, configuration and cancellation are pushed. A
+   host never polls for work.
+3. **Exactly-once effect through at-least-once delivery.** Delivery may
+   repeat. The `claimKey` ledger on the host makes execution happen once, and
+   a result that cannot be proven becomes `unknown`, never a guess.
+4. **Typed frames, not tunnelled HTTP.** Every frame has one meaning. Reads
+   are answered from memory or a read transaction; only writes are durable.
+5. **One vocabulary at two hops.** The frames a connector exchanges with a
+   local Core (Local Transport, section 10) are the same frames Core
+   exchanges with the Hub (Hub Stream, sections 3–9). A connector that runs
+   without Core speaks Hub Stream directly as a single-agent host.
+
+## 2. Roles and terms
+
+| Term | Meaning |
+|---|---|
+| **Hub** | The server. Owns durable state, approval and policy. |
+| **Host** | The process holding the Hub Stream: a Link Core (many agents) or a standalone connector (one agent). |
+| **Connector** | The adapter for one agent family. Behind Core it speaks Local Transport. |
+| **Agent** | An approved enrollment. Identified by `agentId`. |
+| **Session** | One Hub Stream connection, identified by `sessionId` and fenced by `sessionEpoch`. |
+| **Work item** | A unit the host must execute and settle: a message delivery, a control action, a runtime request, and so on. |
+| **Claim key** | Hub-issued opaque token naming one execution attempt of one work item. |
+
+## 3. Transport
+
+### 3.1 Envelope
+
+Every frame in both directions is one JSON object:
+
+```json
+{"v":2,"type":"work.offer","seq":42,"ack":17,"agentId":"<uuid>","ts":1764935465123,"payload":{}}
+```
+
+| Field | Rule |
+|---|---|
+| `v` | Always `2`. |
+| `type` | One of the types in this document. Unknown types MUST be answered with `error{code:"unknown_type"}` and otherwise ignored. |
+| `seq` | Per-direction, per-session, strictly increasing from 1. Receivers drop frames with a `seq` they already processed. |
+| `ack` | Highest contiguous `seq` the sender has processed from the other direction. Senders MAY discard their own frames at or below the peer's `ack`. |
+| `agentId` | Present when the frame concerns one agent. |
+| `ts` | Sender clock, milliseconds. Informational only; never used for ordering. |
+
+A frame MUST NOT exceed 1 MiB encoded; senders SHOULD keep frames under
+512 KiB. Files and attachments travel over the separate HTTPS transfer
+endpoints (section 8.4), never inline.
+
+### 3.2 Hub Stream over HTTPS
+
+NCP 2.0 defines one binding. The envelope is transport-independent so a
+WebSocket binding can be added later without changing any frame.
+
+- **Downstream:** `GET /api/v2/machine/stream`, `Accept: text/event-stream`.
+  Each SSE event carries one frame in `data:`, and the SSE `id` equals the
+  frame `seq`. The Hub sends an SSE comment every 20 s.
+- **Upstream:** `POST /api/v2/machine/up` with body `{"frames":[…]}`. The host
+  batches frames for at most 100 ms. The response is `{"ack":<n>}`, the
+  highest upstream `seq` processed, plus any frames the Hub chose to return
+  inline under `"frames"`. A host MUST keep at most one upstream POST in
+  flight per session, so upstream order equals `seq` order.
+- **Authentication:** `Authorization: Bearer <machine credential>` on both
+  requests. Credentials MUST NOT appear in URLs, query strings or frames.
+  The stream request also carries `X-Nilo-Session: <sessionId>` after
+  `welcome`.
+
+Reconnect uses `Last-Event-ID: <last downstream seq>` and the same
+`sessionId`. If the Hub still holds the session, it replays unacknowledged
+downstream frames. Otherwise it answers with `session.reset` and the host
+starts again at `hello` (section 4).
+
+### 3.3 Keepalive and liveness
+
+- The Hub sends an SSE comment every 20 s.
+- The host sends an empty upstream POST (`{"frames":[]}`) if it has sent
+  nothing for 30 s.
+- Either side treats 45 s of silence as a dead session.
+- **Liveness is never written to durable storage.** The Hub MAY record
+  connect and disconnect transitions, and MAY record `last_seen_at` at most
+  once every 15 minutes per host.
+
+## 4. Session
+
+### 4.1 `hello` (host → Hub, first upstream frame)
+
+```json
+{"type":"hello","payload":{
+  "hostId":"<core or standalone agent id>","hostKind":"core|standalone",
+  "hostVersion":"2.0.0","hostGeneration":"<uuid per process start>",
+  "agents":[{
+    "agentId":"<uuid>","instanceId":"<uuid per connector process>",
+    "manifestDigest":"sha256:…",
+    "ready":true,
+    "config":{"capabilities":7,"bindings":42,"runtime_connections":3},
+    "credits":{"delivery":8,"control":16,"runtime":8,"interaction":8},
+    "unsettled":[{"workId":"<uuid>","claimKey":"…","state":"received|running|done","outcome":"…?"}]
+  }]
+}}
+```
+
+`unsettled` lists every ledger entry the host has not seen settled. It
+replaces NCP 1.x `claims/recover`.
+
+### 4.2 `welcome` (Hub → host)
+
+```json
+{"type":"welcome","payload":{
+  "sessionId":"<uuid>","sessionEpoch":9,"maxFrameBytes":1048576,
+  "agents":[{"agentId":"<uuid>","accepted":true},
+            {"agentId":"<uuid>","accepted":false,"code":"token_revoked"}],
+  "reconcile":[{"workId":"<uuid>","claimKey":"…","verdict":"continue|cancel|settled|permit"}]
+}}
+```
+
+`reconcile` verdicts:
+
+| Verdict | Host action |
+|---|---|
+| `continue` | The item is still owned by this host. Keep executing, then settle. |
+| `permit` | The item was `received` but not started under an old epoch. It MAY now start under the new epoch. |
+| `cancel` | Stop if possible, do not start, settle `failed{reason:"cancelled"}`. |
+| `settled` | The Hub already has the result. Drop the ledger entry. |
+
+### 4.3 Takeover and fencing
+
+A new `hello` for the same `hostId` increments `sessionEpoch` and ends the
+previous session. Frames that arrive on an older session MUST be rejected
+with `error{code:"stale_session"}`. An older session cannot receive offers,
+settle work or write data. Agent-level takeover (a new `instanceId`) follows
+the same rule per agent.
+
+### 4.4 Agent changes during a session
+
+`agent.attach` (with the same per-agent object as in `hello`) and
+`agent.detach{agentId}` add or remove agents without a new session. The
+Hub answers `agent.attached{accepted, code?}`.
+
+## 5. Work
+
+### 5.1 Work kinds
+
+| `kind` | Replaces (NCP 1.x) | Channel |
+|---|---|---|
+| `chat.message` | `GET /inbox`, `POST /deliveries/{id}/ack` | `delivery` |
+| `coding.turn` | `GET /coding/inbox`, `POST /coding/queue/claim`, `GET /codex/inbox` | `delivery` |
+| `coding.action` | coding/codex action delivery, `POST /coding/actions/{id}/result` | `control` |
+| `side.request` | `GET /coding/side-conversations`, `POST /coding/side-conversations/result` | `control` |
+| `runtime.request` | `GET /runtime/inbox`, `POST /runtime/requests/{id}/result` | `runtime` |
+| `file.transfer` | `GET /file-transfers`, `POST /file-transfers/{id}/content\|error` | `runtime` |
+| `file.reference` | `POST /file-references/{id}/result` | `runtime` |
+| `interaction.resolve` | `GET /interactions`, `POST /interactions/{id}/resolve` | `interaction` |
+| `question.answer` | answers to questions a connector asked | `interaction` |
+| `approval.resolve` | `POST /coding/approvals/{id}/resolve` decisions travelling to the host | `control` |
+| `runtime.connection` | `GET /runtime/connections`, `POST /runtime/connections/ack` when a change needs host action | `runtime` |
+| `management.command` | `POST /api/machine/command-result` commands | `control` |
+
+A new kind is added by a minor version. A host that does not support a kind
+MUST settle it `failed{reason:"unsupported_kind"}`; it MUST NOT claim success.
+
+### 5.2 States
+
+```
+queued ──offer──► offered ──receipt──► received ──start──► running ──settle──► completed | failed | unknown
+   ▲                 │ offer deadline passes, no receipt
+   └─────────────────┘ (re-offer with the SAME claimKey to the same host)
+```
+
+`cancelled` and `expired` are terminal states the Hub can reach from
+`queued` or `offered`. From `received` and `running`, cancellation is a
+request (`work.cancel`), and the host settles.
+
+### 5.3 Frames
+
+**`work.offer`** (Hub → host)
+
+```json
+{"type":"work.offer","agentId":"…","payload":{
+  "workId":"<uuid>","claimKey":"<opaque>","kind":"chat.message","channel":"delivery",
+  "conversationId":"<uuid>?","offerDeadline":"2026-12-05T12:05:00Z",
+  "permitEpoch":9,"digest":"sha256:…","data":{}}}
+```
+
+- The Hub sends an offer only while the host has credit on that channel for
+  that agent (section 5.4).
+- `permitEpoch` is the session epoch the offer was issued under. It is the
+  execution permit: the host MAY start the item only while its current
+  session epoch equals `permitEpoch`. After a reconnect, starting an item that
+  is still `received` needs a `permit` verdict (section 4.2).
+- `digest` covers `kind` and `data`. The host stores it and echoes it.
+
+**`work.receipt`** (host → Hub)
+
+```json
+{"type":"work.receipt","agentId":"…","payload":{"workId":"…","claimKey":"…","digest":"sha256:…","outcome":"received|rejected","code":"…?"}}
+```
+
+The host MUST write `(workId, claimKey, digest, state=received)` to durable
+local storage **before** sending `received`. A socket read is not a receipt.
+Behind Core, Core MUST NOT send `received` until the connector has
+acknowledged the push on Local Transport (section 10). `rejected` is for
+items the host can never accept (`unsupported_kind`, `agent_unavailable`,
+`digest_mismatch`); a rejected item becomes `failed`.
+
+**`work.start`** (host → Hub, optional but RECOMMENDED)
+
+Tells the Hub that execution has begun, so devices can show it as running.
+The host MUST record "started" locally before calling an external system.
+
+**`work.settle`** (host → Hub)
+
+```json
+{"type":"work.settle","agentId":"…","payload":{
+  "workId":"…","claimKey":"…","outcome":"completed|failed|unknown",
+  "reason":"…?","resultDigest":"sha256:…?","result":{}}}
+```
+
+- The host MUST persist the outcome and its evidence before sending.
+- `unknown` means the host started an external call and cannot prove whether
+  it took effect (for example the process crashed between the call and its
+  record, and the upstream has no idempotent lookup). **A host MUST NOT
+  retry an `unknown` item by itself, and the Hub MUST NOT re-offer it.** It
+  stays visible as "needs verification" until a person decides.
+- The Hub applies the settle atomically with the business result (for example
+  the reply message) and answers `work.settled{workId, claimKey, status}`:
+
+| `status` | Meaning |
+|---|---|
+| `ok` | Recorded. Drop the ledger entry. |
+| `duplicate` | Already recorded with the same `claimKey` and `resultDigest`. Drop the ledger entry. |
+| `fenced` | The item now belongs to a newer claim. Drop the ledger entry; the result was not applied. |
+| `conflict` | Same `claimKey`, different `resultDigest`. The Hub quarantines it as `unknown`. |
+
+If `work.settled` is lost, the host resends the same `work.settle`; the
+response is `duplicate`.
+
+**`work.cancel`** (Hub → host): asks the host to stop `workId`. The host
+settles with `failed{reason:"cancelled"}`, or with its real outcome if the
+item already finished.
+
+There is no lease renewal frame: a `received` or `running` item is
+not reassigned on a timer; it is resolved through reconcile at the next
+`hello`.
+
+### 5.4 Credit
+
+- Credit is flow control, not permission. It is counted per
+  `(agentId, channel)`.
+- Initial credit comes from `hello`. The host returns credit with
+  `credit.grant{agentId, channel, delta}` when it finishes or rejects an
+  item, or when it wants more in flight.
+- A new session resets credit to the values in its `hello`.
+- `work.receipt` and `work.settle` never need credit. The Hub MUST always
+  accept them.
+- The Hub rotates among a host's agents so one busy agent cannot starve the
+  others.
+
+### 5.5 Host ledger
+
+The host keeps a durable ledger keyed by `claimKey`. When an offer arrives:
+
+| Ledger state for this `claimKey` | Action |
+|---|---|
+| absent | Store it, send `received`. |
+| `received` / `running` | Send `received` again; do not start a second execution. |
+| settled | Resend the stored `work.settle`. |
+
+The host deletes a ledger entry after `work.settled` with status `ok`,
+`duplicate` or `fenced`, or after the `settled` reconcile verdict. Ledger
+size is bounded by in-flight credit plus `unknown` items.
+
+## 6. Configuration
+
+| `kind` | Replaces (NCP 1.x) | Scope |
+|---|---|---|
+| `capabilities` | `GET /capabilities` | agent |
+| `bindings` | `GET /native/bindings` | agent |
+| `runtime_connections` | `GET /runtime/connections` | agent |
+| `profile` | `GET /profile` | agent |
+| `automations` | `GET /automations` | agent |
+| `spaces` | `GET /spaces`, `GET /space-items/current` | agent |
+| `stickers` | `GET /stickers` | agent |
+| `declaration` | the approved connector declaration | agent |
+
+- Each document has a monotonically increasing `version`.
+- After `hello`, the Hub sends `config.set{agentId, kind, version, body}` for
+  every kind whose version is newer than the one in `hello.config`.
+- At runtime, whenever a document changes, the Hub sends `config.set` with
+  the full body, or `config.changed{agentId, kind, version}` if the body is
+  larger than 64 KiB. In that case the host fetches
+  `GET /api/v2/machine/config/{agentId}/{kind}` with `If-None-Match`.
+- The host answers `config.applied{agentId, kind, version}` after it has
+  applied the document. A host MUST NOT poll configuration.
+- When a grant is revoked, the revocation is sent before any other frame for
+  that agent. The Hub re-checks high-risk grants when it issues a permit.
+
+## 7. State (not durable)
+
+`state.set{agentId, key, value, rev}` reports a value that the next report
+fully replaces. The Hub keeps it in memory and fans it out to devices. It is
+never written to durable storage except as an online/offline transition.
+
+| `key` | Replaces (NCP 1.x) | Value |
+|---|---|---|
+| `ready` | presence windows, `POST /api/machine/presence` | `{ready, observedAt}` |
+| `runtime` | `POST /runtime/report` | runtime version, capabilities, model, quota |
+| `coding.host` | `POST /coding/connect`, `/codex/connect` | host facts for coding sessions |
+| `activity:<conversationId>` | running, waiting, tool and thinking indicators | `{state, detail?}` |
+| `binding:<bindingId>` | `POST /native/bindings/{id}/state` | binding observation |
+| `interactions` | `POST /interactions/session` | interaction surface readiness |
+
+Rules:
+
+- Send `state.set` **only when the value changed**. An unchanged value MUST
+  NOT be re-sent to refresh a timestamp. The session itself is the proof that
+  the value is still current.
+- `rev` increases per `(agentId, key)`. Receivers keep the highest `rev`.
+- On a new session, the host sends the full current state once after
+  `welcome`.
+- The Hub drops all state of a host 30 s after its session dies.
+  `state.clear{agentId, key}` removes one key explicitly.
+
+## 8. Messages, operations and reads
+
+### 8.1 Streaming output
+
+- **`draft.delta{messageId, conversationId, offset, text}`**: append-only
+  text, not durable. The Hub forwards it to devices.
+- **`message.commit{messageId, conversationId, revision, final, body}`**:
+  the durable version. A host MUST commit when at least one of the following
+  happens, whichever comes first:
+  - at least 1 s since the last commit;
+  - at least 16 KiB of uncommitted text;
+  - a segment or tool boundary;
+  - the end of the turn (`final:true`).
+
+`(messageId, revision)` is the idempotency key. The Hub MUST NOT show a
+message as complete unless the final revision is committed. The host
+allocates `messageId` (UUIDv7) before the first delta, so a retry cannot
+create a second message.
+
+### 8.2 Operations: `op.call` / `op.result`
+
+Everything else is an operation with a request and one result:
+
+```json
+{"type":"op.call","agentId":"…","payload":{"callId":"<uuid>","op":"conversation.create","idempotencyKey":"<uuid>?","args":{}}}
+{"type":"op.result","agentId":"…","payload":{"callId":"<uuid>","ok":true,"result":{}}}
+{"type":"op.result","agentId":"…","payload":{"callId":"<uuid>","ok":false,"error":{"code":"…","message":"…","retryable":false}}}
+```
+
+- **Write ops** require `idempotencyKey`. The host generates it once per
+  logical operation and reuses it on every retry. The Hub returns the first
+  result for a repeated key for at least 24 hours. The key's lifetime MUST
+  exceed the host's longest retry window.
+- **Read ops** do not take `idempotencyKey` and are never persisted. If the
+  session drops before the result arrives, the host simply calls again.
+- `GET /api/v2/machine/ops/{idempotencyKey}` returns `done` (with the
+  result), `in_progress`, `unknown` or `expired`. A lookup never creates
+  work.
+
+| `op` | Class | Replaces (NCP 1.x) |
+|---|---|---|
+| `conversation.create` | write | `POST /conversations` |
+| `message.create` | write | `POST /conversations/{id}/messages` (non-streaming) |
+| `message.update` | write | `PATCH /messages/{id}` |
+| `file.attach` | write | `POST /conversations/{id}/files` (after upload, section 8.4) |
+| `question.ask` / `question.get` | write / read | `POST`/`GET /conversations/{id}/questions` |
+| `question.resolve` | write | `POST /questions/{id}/resolve` |
+| `interaction.create` | write | `POST /conversations/{id}/interactions` |
+| `approval.request` | write | `POST /coding/approvals`, `/codex/approvals` |
+| `coding.session.upsert` | write, **skip if content hash unchanged** | `POST /coding/session`, `/codex/session` |
+| `catalog.upsert` | write, **skip if content hash unchanged** | `POST /native/catalog` |
+| `native.created` | write | `POST /native/created` |
+| `native.ingest` | write | `POST /native/bindings/{id}/ingest` |
+| `notification.create` / `notification.get` | write / read | `POST /notifications`, `GET /notifications/{id}` |
+| `automation.create` / `automation.cancel` | write | `POST /automations`, `…/{id}/cancel` |
+| `delegation.create` / `delegation.cancel` / `delegation.answer` | write | `POST /agent-call/delegations…`, `…/questions/{id}/answer` |
+| `delegation.get` / `delegation.list` / `delegation.result` / `delegation.targets` | read | `GET /agent-call/…` |
+| `space.context.search` / `space.context.get` | read | `GET /spaces/{id}/context…` |
+| `space.context.write` | write | `POST`/`PATCH /spaces/{id}/context…` |
+| `space.item.action` | write | `POST /space-items/actions` |
+| `profile.update` | write | `PATCH /profile` |
+| `sticker.create` | write | `POST /stickers` |
+| `capability.resolve` / `capability.host_key` | write | `POST /capability-resources/{id}/…` |
+| `media.image.create` / `media.speech.create` | write | `POST /image-generation/jobs`, `/speech-generation/jobs` |
+| `media.image.get` / `media.speech.get` / `media.catalog` | read | `GET …-generation…` |
+
+Unknown `op`: `ok:false, code:"unknown_op"`. A Hub that has not implemented
+an op MUST return `code:"unavailable"`, never a fake success.
+
+### 8.3 Hub → host reads
+
+`rpc.call{callId, method, args}` / `rpc.result{callId, ok, result|error}`
+lets the Hub ask a host for live data that the host owns, such as remote file
+listings or native session lookups. These calls are memory-only on both
+sides, carry a deadline, and fail with `unavailable` if the host is
+disconnected. Anything whose result must survive a restart is a work item,
+not an RPC.
+
+### 8.4 Files
+
+Bytes never travel inside frames:
+
+- **Upload:** `POST /api/v2/machine/uploads` (streamed body, bearer auth)
+  returns `{uploadId}`. A later write op references the `uploadId`.
+- **Download** for a `file.transfer` work item: the offer carries a
+  short-lived download path; the host fetches it with bearer auth.
+- Upload and download size limits come from the `capabilities` document.
+
+## 9. Telemetry and errors
+
+- `telemetry{batch}`: aggregated counters and histograms, at most one frame
+  per minute per host. Not durable per frame; the Hub aggregates.
+- `error{code, message, refType?, refId?}` reports a frame-level error.
+  Codes: `unknown_type`, `bad_frame`, `stale_session`, `agent_unavailable`,
+  `rate_limited` (with `retryAfterMs`), `too_large`, `unavailable`.
+- A Hub that is overloaded answers upstream POSTs with 429 and
+  `Retry-After`. `work.receipt` and `work.settle` are exempt from per-tenant
+  write throttling.
+
+## 10. Local Transport (connector ↔ Core)
+
+- **Socket:** Core listens on a Unix domain socket on Unix-like systems, and
+  a named pipe on Windows, with per-user permissions. The path is given to
+  the connector in its launch environment as `NILO_CORE_SOCKET`, along with a
+  per-process session secret in `NILO_CORE_SECRET`. The secret MUST NOT be
+  logged or passed as an argument.
+- **Framing:** newline-delimited JSON. Each line is one NCP 2 envelope.
+- **Handshake:** the connector sends `hello` with one agent and
+  `"hostKind":"connector"`, plus `{"secret":"…"}`. Core answers `welcome`. Core
+  checks the secret, the process identity where the OS allows it, and the
+  approved declaration. The connector never holds Hub credentials.
+- **Frame flow:** all frames in sections 5–9 flow unchanged, scoped to the
+  connector's agent. Core multiplexes them onto its single Hub Stream and
+  adds its own guarantees:
+  - Core keeps the host ledger (section 5.5) and the upstream outbox. A
+    connector MAY therefore keep only in-memory state, provided it reports
+    `work.start` before calling its upstream and settles after.
+  - Core caches configuration, and pushes `config.set` to the connector
+    without contacting the Hub.
+  - Core de-duplicates `state.set` against its last value and coalesces
+    `draft.delta` per 50 ms before sending upstream.
+- **Acknowledgement:** a connector acknowledges a pushed offer with
+  `work.receipt`; Core treats that as the connector's durable acceptance.
+- **Standalone hosts:** a connector without Core speaks Hub Stream
+  (section 3) with `hostKind:"standalone"`, exactly one agent, and its own
+  pairing credential. It MUST implement the ledger itself.
+
+## 11. Conformance
+
+The conformance suite (`conformance.py --ncp2`) MUST cover at least:
+
+1. **Handshake:** `hello`/`welcome`, epoch takeover, and `stale_session`
+   rejection.
+2. **Idle:** a host with no work, idle for 5 minutes, produces zero
+   persisted records and sends only keepalives.
+3. **Delivery:** offer, receipt, start, settle, with duplicate offers and
+   duplicate settles.
+4. **Lost frames:** lost `work.settled` followed by a resend (`duplicate`);
+   lost receipt followed by a re-offer with the same `claimKey`.
+5. **Unknown:** a crash after `work.start` → reconcile → `unknown` → no
+   automatic re-offer.
+6. **Credit:** credit exhaustion and the Hub's round-robin across agents.
+7. **Configuration:** `config.set` on change only, and version catch-up at
+   `hello`.
+8. **State:** `state.set` de-duplication; no re-send of unchanged values.
+9. **Streaming:** `draft.delta` plus the `message.commit` cadence, and an
+   idempotent commit retry.
+10. **Operations:** write-op idempotency, read ops that are not persisted,
+    and `unavailable` for unimplemented ops.
+11. **Local Transport:** secret check, multiplexing, and ledger ownership.
