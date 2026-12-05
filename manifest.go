@@ -68,7 +68,7 @@ func (m Manifest) Validate() error {
 			if m.Protocol.Minor < 1 {
 				return fmt.Errorf("capability requires NCP 1.1: %s", capability)
 			}
-		case "agent.delegation", "notify", "automation.wakeup", "space.items", "space.context", "turn.artifacts":
+		case "agent.delegation", "notify", "automation.wakeup", "space.items", "space.context", "turn.artifacts", "conversation.read":
 			if m.Protocol.Minor < 3 {
 				return fmt.Errorf("capability requires NCP 1.3: %s", capability)
 			}
@@ -109,4 +109,4 @@ func (m Manifest) Digest() string {
 }
 
 // Capabilities is the versioned, vendor-independent grant vocabulary.
-var Capabilities = []string{"channel.receive", "channel.send", "channel.stream", "conversation.create", "profile.write", "channel.attachments", "channel.metadata", "channel.interactions", "runtime.manage", "native.sessions", "coding.sessions", "coding.actions", "coding.approvals", "files.read", "files.write", "media.generate", "questions", "stickers", "agent.delegation", "notify", "automation.wakeup", "space.items", "space.context", "turn.artifacts"}
+var Capabilities = []string{"channel.receive", "channel.send", "channel.stream", "conversation.create", "conversation.read", "profile.write", "channel.attachments", "channel.metadata", "channel.interactions", "runtime.manage", "native.sessions", "coding.sessions", "coding.actions", "coding.approvals", "files.read", "files.write", "media.generate", "questions", "stickers", "agent.delegation", "notify", "automation.wakeup", "space.items", "space.context", "turn.artifacts"}

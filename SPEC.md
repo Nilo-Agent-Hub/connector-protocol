@@ -29,6 +29,25 @@ for oversized files when available, and bind the resulting `attachmentIds` onto
 the turn's reply without emitting separate standalone chat messages. The `role`
 field reserves `"interactive"` for future sandboxed interactive artifact views.
 
+`conversation.read` publishes `agent_hub_conversations` and
+`agent_hub_conversation_messages`, letting an agent inspect non-deleted
+conversations and their message history within the tenant as read-only reference
+context without triggering a delegation:
+
+- `GET /api/connector/conversations`: lists non-deleted conversations in the
+  tenant, supporting optional query parameters `query` (case-insensitive substring
+  filter, max 200 runes), `agentId` (UUID), `spaceId` (UUID), `includeArchived`
+  (`true` or `false`, default `false`), `limit` (1–100, default 30), and
+  `offset` (0–10000, default 0). Returns `conversations` (with Agent/Space names
+  and bounded preview metadata), `total`, `hasMore`, and optional `nextOffset`.
+- `GET /api/connector/conversations/{id}/messages`: returns conversation metadata
+  and a chronological page of non-tombstone messages for an active conversation
+  in the tenant. Supports `limit` (1–100, default 30), at most one sequence anchor
+  among `before`, `after`, and `around` (positive message `seq`), and
+  `includeActivity` (`true` or `false`, default `false` to omit `activity`
+  messages). Returns `conversation`, `messages` (with bounded text and attachment
+  metadata), `hasMore`, and `hasNewer`.
+
 ### Agent families and access channels
 
 An Agent family (for example Codex) is presentation and legacy compatibility
