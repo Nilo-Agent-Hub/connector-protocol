@@ -175,6 +175,18 @@ def probe(port, timeout):
                 or settled[0]["status"] != expected
                 or any(settled[0][key] != value for key, value in identity.items())):
             raise ValueError("Invalid settlement acknowledgment")
+    if os.environ.get("NCP2_TEST_OP_ERRORS") == "1":
+        # The fixture designates an operation unavailable in this installation.
+        op = os.environ["NCP2_TEST_UNAVAILABLE_READ"]
+        for seq, name, expected in ((7, op, "unavailable"), (8, "conformance.undefined", "unknown_op")):
+            call_id = str(uuid.uuid4())
+            call = upstream("op.call", seq, {"op": name, "callId": call_id, "args": {}})
+            status, reply = post([call], session)
+            results = [f["payload"] for f in reply["frames"] if f["type"] == "op.result" and f["agentId"] == agent["agentId"]]
+            if (status != 200 or reply["ack"] != seq or len(results) != 1
+                    or results[0]["callId"] != call_id or results[0]["ok"] is not False
+                    or results[0]["error"]["code"] != expected):
+                raise ValueError("Missing or incorrect operation failure")
     if os.environ.get("NCP2_TEST_INTERRUPTED") == "1":
         # A second queued delivery runs under a new process generation.
         welcome = hello([agent])
