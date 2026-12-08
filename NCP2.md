@@ -290,12 +290,23 @@ The host MUST record "started" locally before calling an external system.
 | `status` | Meaning |
 |---|---|
 | `ok` | Recorded. Drop the ledger entry. |
-| `duplicate` | Already recorded with the same `claimKey` and `resultDigest`. Drop the ledger entry. |
+| `duplicate` | Already recorded with the same `claimKey` and the same settlement content (see below). Drop the ledger entry. |
 | `fenced` | The item now belongs to a newer claim. Drop the ledger entry; the result was not applied. |
-| `conflict` | Same `claimKey`, different `resultDigest`. The Hub quarantines it as `unknown`. |
+| `conflict` | Same `claimKey`, different settlement content. The Hub quarantines it as `unknown`. |
 
 If `work.settled` is lost, the host resends the same `work.settle`; the
 response is `duplicate`.
+
+**Duplicate or conflict is decided by content, not by digest.** The
+settlement content is `outcome`, `reason` and `result`. Two settles for one
+`claimKey` are the same when these three are equal as JSON values: object
+key order and whitespace do not matter, and an absent `reason` equals an
+absent `reason`. `resultDigest` is optional and informational. The Hub MUST
+NOT use it to decide: equal content with different or missing digests is
+`duplicate`, and different content with equal digests is `conflict`. Hosts
+in different languages serialize JSON differently, so a host-computed
+digest is not a reliable identity. The Hub MAY keep only its own hash of the
+decoded content instead of the content itself.
 
 **`work.cancel`** (Hub → host): asks the host to stop `workId`. The host
 settles with `failed{reason:"cancelled"}`, or with its real outcome if the
