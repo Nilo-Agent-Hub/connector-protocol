@@ -69,7 +69,7 @@ def probe(port, timeout):
     if status != 409 or reply["error"]["code"] != "stale_session":
         raise ValueError("Old nonempty batch accepted")
 
-    def next_offer(session, after=1, agent_id=None):
+    def next_offer(session, after=1, agent_id=None, kind="work.offer", current_config=None):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
         try:
             conn.request("GET", "/api/v2/machine/stream", headers={
@@ -85,7 +85,9 @@ def probe(port, timeout):
                     raise ValueError("Invalid or truncated stream")
                 if line.startswith(b"data:"):
                     offer = json.loads(line[5:])
-                    if offer["type"] == "work.offer" and (agent_id is None or offer["agentId"] == agent_id):
+                    if current_config and offer["type"] == "config.set" and offer["payload"]["kind"] == current_config:
+                        raise ValueError("Current configuration replayed")
+                    if offer["type"] == kind and (agent_id is None or offer["agentId"] == agent_id):
                         return offer
             raise ValueError("Missing offer")
         finally:
@@ -125,12 +127,26 @@ def probe(port, timeout):
     if not agent_json:
         return
     agent = json.loads(agent_json)
+    current_config = None
+    if os.environ.get("NCP2_TEST_DECLARATION_CONFIG") == "1":
+        initial = hello([dict(agent, credits={"delivery": 0})])
+        config = next_offer(initial["sessionId"], agent_id=agent["agentId"], kind="config.set")
+        doc = config["payload"]
+        if doc["kind"] != "declaration" or doc["body"] != agent["declaration"] or doc["version"] <= 0:
+            raise ValueError("Incorrect declaration catch-up")
+        applied = {key: doc[key] for key in ("agentId", "kind", "version")}
+        status, reply = post([dict(frame("config.applied", 2, config["seq"], applied),
+                                   agentId=agent["agentId"])], initial["sessionId"])
+        if status != 200 or reply["ack"] != 2 or any(f["type"] == "error" for f in reply["frames"]):
+            raise ValueError("Configuration application rejected")
+        agent = dict(agent, config={"declaration": doc["version"]})
+        current_config = "declaration"
     welcome = hello([agent])
     if not any(a["agentId"] == agent["agentId"] and a["accepted"] is True
                for a in welcome["agents"]):
         raise ValueError("Fixture agent was not accepted")
     session = welcome["sessionId"]
-    offer = next_offer(session, agent_id=agent["agentId"])
+    offer = next_offer(session, agent_id=agent["agentId"], current_config=current_config)
     # Disconnect before receipting and resume from the preceding event ID.
     replay = next_offer(session)
     if replay != offer:
