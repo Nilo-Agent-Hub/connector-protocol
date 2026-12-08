@@ -52,7 +52,7 @@ Every frame in both directions is one JSON object:
 | `v` | Always `2`. |
 | `type` | One of the types in this document. Unknown types MUST be answered with `error{code:"unknown_type"}` and otherwise ignored. |
 | `seq` | Per-direction, per-session, strictly increasing from 1. Receivers drop frames with a `seq` they already processed. |
-| `ack` | Highest contiguous `seq` the sender has processed from the other direction. Senders MAY discard their own frames at or below the peer's `ack`. |
+| `ack` | Highest contiguous `seq` the sender has processed from the other direction. A frame rejected permanently (section 3.4) counts as processed. Senders MAY discard their own frames at or below the peer's `ack`. |
 | `agentId` | Present when the frame concerns one agent. |
 | `ts` | Sender clock, milliseconds. Informational only; never used for ordering. |
 
@@ -75,8 +75,14 @@ WebSocket binding can be added later without changing any frame.
   flight per session, so upstream order equals `seq` order.
 - **Authentication:** `Authorization: Bearer <machine credential>` on both
   requests. Credentials MUST NOT appear in URLs, query strings or frames.
-  The stream request also carries `X-Nilo-Session: <sessionId>` after
-  `welcome`.
+- **Session header:** the upstream POST that carries `hello` has no session
+  header, and the Hub returns `welcome` inline in that POST's `"frames"`.
+  Every later request of the session, the stream `GET` and every upstream
+  `POST` including an empty keepalive, MUST carry
+  `X-Nilo-Session: <sessionId>`. A host's processes share one machine
+  credential, so the header is what tells an old session from the current
+  one. A request whose session is not current is answered with HTTP 409 and
+  `{"error":{"code":"stale_session"}}`. None of its frames are applied.
 
 Reconnect uses `Last-Event-ID: <last downstream seq>` and the same
 `sessionId`. If the Hub still holds the session, it replays unacknowledged
@@ -92,6 +98,41 @@ starts again at `hello` (section 4).
 - **Liveness is never written to durable storage.** The Hub MAY record
   connect and disconnect transitions, and MAY record `last_seen_at` at most
   once every 15 minutes per host.
+
+### 3.4 Upstream outbox
+
+No single frame may hold up the frames behind it. The Hub processes an
+upstream batch in `seq` order, and each frame ends in one of three ways:
+
+| Outcome | Codes | Hub | Host |
+|---|---|---|---|
+| Applied | | Included in `ack`. | Drops the frame. |
+| Rejected permanently | `unknown_type`, `bad_frame`, `too_large`, `agent_unavailable` | Counts the frame as processed, includes it in `ack`, returns `error{code, refSeq}` inline and goes on with the next frame. | Drops the frame and records the reason locally. It MUST NOT resend the same frame. |
+| Deferred | `rate_limited`, `unavailable` | Stops at this frame. `ack` is the frame's `seq` minus one. Returns `error{code, refSeq, retryAfterMs}` inline. | Resends from this frame after `retryAfterMs`. |
+
+A whole-batch HTTP 429 is a deferral of the first frame; the host waits for
+`Retry-After`.
+
+If a permanently rejected frame was a `work.receipt` or `work.settle`, its
+ledger entry stays. It is listed in `unsettled` at the next `hello`, and
+reconcile decides it.
+
+**The outbox belongs to one session.** When a session ends, because of
+`stale_session`, `session.reset`, a dead connection or a new `hello`, the host
+discards every frame of that session it has not seen acknowledged. Nothing
+durable is lost:
+
+- receipts and settles are rebuilt from the ledger, through `unsettled` and
+  the reconcile verdicts (section 4.2);
+- `message.commit` and write `op.call` frames are sent again under the new
+  session with the same idempotency keys (`(messageId, revision)` and
+  `idempotencyKey`). The host keeps them in durable storage keyed by those
+  keys, apart from the outbox, until the Hub acknowledges them;
+- `state.set`, `draft.delta` and `telemetry` are dropped. The new session
+  starts from current values.
+
+A frame from an old session therefore never reaches, or waits in front of,
+a frame of the new one.
 
 ## 4. Session
 
@@ -425,9 +466,11 @@ Bytes never travel inside frames:
 
 - `telemetry{batch}`: aggregated counters and histograms, at most one frame
   per minute per host. Not durable per frame; the Hub aggregates.
-- `error{code, message, refType?, refId?}` reports a frame-level error.
+- `error{code, message, refSeq?, refType?, refId?}` reports a frame-level
+  error. `refSeq` is the upstream `seq` of the frame it is about.
   Codes: `unknown_type`, `bad_frame`, `stale_session`, `agent_unavailable`,
-  `rate_limited` (with `retryAfterMs`), `too_large`, `unavailable`.
+  `rate_limited` (with `retryAfterMs`), `too_large`, `unavailable`. Section
+  3.4 says which are permanent and which are deferrals.
 - A Hub that is overloaded answers upstream POSTs with 429 and
   `Retry-After`. `work.receipt` and `work.settle` are exempt from per-tenant
   write throttling.
@@ -483,3 +526,9 @@ The conformance suite (`conformance.py --ncp2`) MUST cover at least:
 10. **Operations:** write-op idempotency, read ops that are not persisted,
     and `unavailable` for unimplemented ops.
 11. **Local Transport:** secret check, multiplexing, and ledger ownership.
+12. **Outbox:** a permanently rejected frame between two valid ones does not
+    stop the second; a deferred frame is resent after `retryAfterMs`; a late
+    POST from a taken-over session, including an empty keepalive, gets
+    `stale_session` and applies nothing; after a new `hello` the host sends
+    no frame of the old session, and pending commits and write operations
+    arrive once under the new session.
