@@ -531,13 +531,25 @@ Bytes never travel inside frames:
   adds its own guarantees:
   - Core keeps the host ledger (section 5.5) and the upstream outbox. A
     connector MAY therefore keep only in-memory state, provided it reports
-    `work.start` before calling its upstream and settles after.
+    `work.start`, waits for Core to acknowledge it (below), and only then
+    calls its upstream, and settles after.
   - Core caches configuration, and pushes `config.set` to the connector
     without contacting the Hub.
   - Core de-duplicates `state.set` against its last value and coalesces
     `draft.delta` per 50 ms before sending upstream.
 - **Acknowledgement:** a connector acknowledges a pushed offer with
   `work.receipt`; Core treats that as the connector's durable acceptance.
+- **Durable acknowledgement from Core:** on Local Transport the envelope
+  `ack` that Core sends means "durably recorded", not just "read". Core MUST
+  write a connector frame's effect to its ledger or outbox before its `seq` is
+  covered by an `ack`. Core sends the `ack` within 100 ms. When it has no
+  other frame for the connector it sends `{"v":2,"type":"ack","seq":…,"ack":…}`,
+  a frame that carries only the envelope. A connector with an external side
+  effect MUST NOT call its upstream until the `seq` of its `work.start` is
+  acknowledged. If the connection drops before that, it does not start: the
+  item is still `received` in Core's ledger, and reconcile decides it
+  (`permit` or `cancel`). A crash between the acknowledgement and the settle
+  is the `unknown` case of section 5.3.
 - **Standalone hosts:** a connector without Core speaks Hub Stream
   (section 3) with `hostKind:"standalone"`, exactly one agent, and its own
   pairing credential. It MUST implement the ledger itself.
@@ -564,7 +576,10 @@ The conformance suite (`conformance.py --ncp2`) MUST cover at least:
    idempotent commit retry.
 10. **Operations:** write-op idempotency, read ops that are not persisted,
     and `unavailable` for unimplemented ops.
-11. **Local Transport:** secret check, multiplexing, and ledger ownership.
+11. **Local Transport:** secret check, multiplexing, ledger ownership, and
+    no upstream call before `work.start` is acknowledged; a connection drop
+    between `work.start` and its `ack` leaves the item startable after
+    reconcile, never `unknown`.
 12. **Outbox:** a permanently rejected frame between two valid ones does not
     stop the second; a deferred frame is resent after `retryAfterMs`; a late
     POST from a taken-over session, including an empty keepalive, gets
