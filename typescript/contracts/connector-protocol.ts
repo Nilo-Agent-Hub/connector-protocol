@@ -34,6 +34,7 @@ export const connectorCapabilityLabels: Readonly<Record<string, string>> = {
   'space.items': '处理空间事项',
   'space.context': '读取与更新空间上下文',
   'turn.artifacts': '声明并交付本轮产物文件',
+  'conversation.read': '读取会话列表与消息内容',
   'stickers': '使用与注册贴纸',
 };
 
