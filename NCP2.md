@@ -144,7 +144,7 @@ a frame of the new one.
   "hostVersion":"2.0.0","hostGeneration":"<uuid per process start>",
   "agents":[{
     "agentId":"<uuid>","instanceId":"<uuid per connector process>",
-    "manifestDigest":"sha256:…",
+    "declaration":{"schemaVersion":1,"id":"org.example.echo","name":"Example Echo","version":"1.0.0","protocol":{"major":1,"minor":3},"capabilities":["channel.receive","channel.send"]},
     "ready":true,
     "config":{"capabilities":7,"bindings":42,"runtime_connections":3},
     "credits":{"delivery":8,"control":16,"runtime":8,"interaction":8},
@@ -155,6 +155,25 @@ a frame of the new one.
 
 `unsettled` lists every ledger entry the host has not seen settled. It
 replaces NCP 1.x `claims/recover`.
+
+**Each agent carries its complete running declaration.** `declaration` is
+the declaration of the package that is actually running, in the same form as
+in `SPEC.md`. The Hub validates it and applies the rules of "Declaration and
+approval" and "Declaration upgrades" exactly as for an NCP 1.x handshake: it
+must match the current or the approved candidate declaration, and the
+agent's work is limited to the capabilities of the one it matched. Because the
+host sends the whole declaration, the Hub needs no history of earlier
+packages, and a package rolled back to its previous approved declaration is
+recognised directly. The declaration's `protocol` field keeps its meaning
+from `SPEC.md`: moving a host to the NCP 2 transport does not change it and
+needs no new pairing or approval. The Hub computes any digest it needs from the
+declaration it received. It never compares a digest computed by the host.
+
+An agent whose declaration does not match is refused on its own, in
+`welcome.agents`, with `accepted:false` and `code:"approval_mismatch"`.
+Other agents in the same `hello` are unaffected. A version-only change that
+cannot be stored yet because the agent has work in flight is refused with
+`code:"busy"`, and the host retries with `agent.attach` later.
 
 **Host identity comes from the credential.** The Hub identifies the host by
 the credential that authenticated the request: one machine credential names
