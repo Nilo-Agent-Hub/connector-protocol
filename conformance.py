@@ -159,11 +159,13 @@ def main():
             parser.error("--ncp2 requires a loopback --port and no executable")
         from ncp2_probe import probe
         try:
-            probe(args.port, args.timeout)
+            delivery = probe(args.port, args.timeout)
         except (OSError, ValueError, KeyError, TypeError, IndexError, http.client.HTTPException):
             print("FAIL: NCP 2 handshake, takeover or permanent rejection probe.", file=sys.stderr)
             return 1
         print("PASS: handshake, takeover and consecutive permanent rejections.")
+        if delivery:
+            print("PASS: receipt, start across rejection, settlement and duplicate retry.")
         print("INCOMPLETE: remaining section 11 scenarios are pending.", file=sys.stderr)
         return 2
     if args.port is not None:
