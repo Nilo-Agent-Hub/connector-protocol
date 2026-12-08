@@ -1,8 +1,10 @@
 """Probe an enrolled disposable Core identity on a loopback test Hub."""
 
+import datetime
 import http.client
 import json
 import os
+import threading
 import time
 import uuid
 
@@ -44,6 +46,10 @@ def probe(port, timeout):
             raise ValueError("Expected inline welcome")
         return welcome["payload"]
 
+    if os.environ.get("NCP2_TEST_IDLE") == "1":
+        idle = hello()
+        check_idle(port, token, idle["sessionId"], post)
+
     old = hello()
     current = hello()
     if old["sessionId"] == current["sessionId"] or old["sessionEpoch"] >= current["sessionEpoch"]:
@@ -63,22 +69,12 @@ def probe(port, timeout):
     if status != 409 or reply["error"]["code"] != "stale_session":
         raise ValueError("Old nonempty batch accepted")
 
-    # The fixture optionally provisions one ready agent with one queued message.
-    agent_json = os.environ.get("NCP2_TEST_AGENT")
-    if not agent_json:
-        return
-    agent = json.loads(agent_json)
-    welcome = hello([agent])
-    if not any(a["agentId"] == agent["agentId"] and a["accepted"] is True
-               for a in welcome["agents"]):
-        raise ValueError("Fixture agent was not accepted")
-    session = welcome["sessionId"]
-    def next_offer(session):
+    def next_offer(session, after=1, agent_id=None):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
         try:
             conn.request("GET", "/api/v2/machine/stream", headers={
                 "Authorization": "Bearer " + token, "X-Nilo-Session": session,
-                "Last-Event-ID": "1", "Accept": "text/event-stream"})
+                "Last-Event-ID": str(after), "Accept": "text/event-stream"})
             response = conn.getresponse()
             if response.status != 200:
                 raise ValueError("Expected event stream")
@@ -89,17 +85,72 @@ def probe(port, timeout):
                     raise ValueError("Invalid or truncated stream")
                 if line.startswith(b"data:"):
                     offer = json.loads(line[5:])
-                    if offer["type"] == "work.offer" and offer["agentId"] == agent["agentId"]:
+                    if offer["type"] == "work.offer" and (agent_id is None or offer["agentId"] == agent_id):
                         return offer
             raise ValueError("Missing offer")
         finally:
             conn.close()
 
-    offer = next_offer(session)
+    credit_json = os.environ.get("NCP2_TEST_CREDIT_AGENTS")
+    if credit_json:
+        agents = json.loads(credit_json)
+        if len(agents) != 2 or any(a["credits"]["delivery"] != 2 for a in agents):
+            raise ValueError("Credit fixture requires two agents with two slots each")
+        ids = {a["agentId"] for a in agents}
+        welcome = hello(agents)
+        session = welcome["sessionId"]
+        order = []
+        work_ids = set()
+        cursor = 1
+        for _ in range(4):
+            offered = next_offer(session, cursor)
+            cursor = offered["seq"]
+            order.append(offered["agentId"])
+            work_ids.add(offered["payload"]["workId"])
+        if set(order) != ids or order[:2] != order[2:] or len(work_ids) != 4:
+            raise ValueError("Agents did not share offers round-robin")
+        # Give only the second agent more credit. It must own the fifth offer.
+        grant = dict(frame("credit.grant", 2, cursor, {"channel":"delivery","delta":1}),
+                     agentId=order[1])
+        status, reply = post([grant], session)
+        if status != 200 or reply["ack"] != 2 or any(f["type"]=="error" for f in reply["frames"]):
+            raise ValueError("Credit grant failed")
+        fifth = next_offer(session, cursor)
+        if fifth["agentId"] != order[1] or fifth["payload"]["workId"] in work_ids:
+            raise ValueError("Exhausted credit was ignored")
+        return True
+
+    # The fixture optionally provisions one ready agent with one queued message.
+    agent_json = os.environ.get("NCP2_TEST_AGENT")
+    if not agent_json:
+        return
+    agent = json.loads(agent_json)
+    welcome = hello([agent])
+    if not any(a["agentId"] == agent["agentId"] and a["accepted"] is True
+               for a in welcome["agents"]):
+        raise ValueError("Fixture agent was not accepted")
+    session = welcome["sessionId"]
+    offer = next_offer(session, agent_id=agent["agentId"])
     # Disconnect before receipting and resume from the preceding event ID.
     replay = next_offer(session)
     if replay != offer:
         raise ValueError("Unreceipted SSE offer changed on resume")
+    if os.environ.get("NCP2_TEST_LOST_RECEIPT") == "1":
+        original = offer["payload"]
+        expires = datetime.datetime.fromisoformat(original["offerDeadline"].replace("Z", "+00:00"))
+        remaining = expires.timestamp() - time.time()
+        if not 0 < remaining < 120:
+            raise ValueError("Invalid fixture offer deadline")
+        while remaining > 0:
+            time.sleep(min(remaining, 20))
+            status, reply = post([], session)
+            if status != 200 or reply["ack"] != 1:
+                raise ValueError("Lost-receipt session expired")
+            remaining = expires.timestamp() - time.time()
+        offer = next_offer(session, offer["seq"])
+        if (offer["seq"] <= replay["seq"] or any(
+                offer["payload"][k] != original[k] for k in ("claimKey", "workId", "data", "digest"))):
+            raise ValueError("Expired offer did not preserve its work and claim")
     work = offer["payload"]
     if work["permitEpoch"] != welcome["sessionEpoch"]:
         raise ValueError("Offer belongs to another epoch")
@@ -128,7 +179,7 @@ def probe(port, timeout):
         # A second queued delivery runs under a new process generation.
         welcome = hello([agent])
         session = welcome["sessionId"]
-        offer = next_offer(session)
+        offer = next_offer(session, agent_id=agent["agentId"])
         work = offer["payload"]
         identity = {key: work[key] for key in ("workId", "claimKey")}
         status, reply = post([
@@ -154,3 +205,47 @@ def probe(port, timeout):
         if not any(v["claimKey"] == identity["claimKey"] and v["verdict"] == "settled" for v in verdicts):
             raise ValueError("Unknown work is not terminal after reconnect")
     return True
+
+def check_idle(port, token, session, post):
+    """Observe five minutes of real idle SSE and upstream keepalives."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=45)
+    stopped = threading.Event()
+    failures = []
+
+    def keepalive():
+        while not stopped.wait(30):
+            try:
+                status, reply = post([], session)
+                if status != 200 or reply["ack"] != 1 or reply["frames"]:
+                    raise ValueError("Unexpected idle upstream response")
+            except (OSError, ValueError, KeyError, http.client.HTTPException) as error:
+                failures.append(error)
+                return
+
+    thread = threading.Thread(target=keepalive)
+    thread.start()
+    try:
+        conn.request("GET", "/api/v2/machine/stream", headers={
+            "Authorization": "Bearer " + token, "X-Nilo-Session": session,
+            "Last-Event-ID": "1", "Accept": "text/event-stream"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("Idle stream refused")
+        start = time.monotonic()
+        comments = 0
+        while time.monotonic() - start < 300:
+            line = response.readline(8193)
+            if not line or len(line) > 8192 or (line.strip() and not line.startswith(b":")):
+                raise ValueError("Non-keepalive traffic or closed idle stream")
+            if line.startswith(b":"):
+                comments += 1
+            if failures:
+                raise ValueError("Idle keepalive failed") from failures[0]
+        if comments < 14:
+            raise ValueError("Insufficient keepalive comments")
+    finally:
+        stopped.set()
+        conn.close()
+        thread.join()
+    if failures:
+        raise ValueError("Idle keepalive failed") from failures[0]
