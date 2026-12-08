@@ -73,27 +73,33 @@ def probe(port, timeout):
                for a in welcome["agents"]):
         raise ValueError("Fixture agent was not accepted")
     session = welcome["sessionId"]
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
-    try:
-        conn.request("GET", "/api/v2/machine/stream", headers={
-            "Authorization": "Bearer " + token, "X-Nilo-Session": session,
-            "Last-Event-ID": "1", "Accept": "text/event-stream"})
-        response = conn.getresponse()
-        if response.status != 200:
-            raise ValueError("Expected event stream")
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            line = response.readline(2**20 + 1)
-            if not line or len(line) > 2**20:
-                raise ValueError("Invalid or truncated stream")
-            if line.startswith(b"data:"):
-                offer = json.loads(line[5:])
-                if offer["type"] == "work.offer" and offer["agentId"] == agent["agentId"]:
-                    break
-        else:
+    def next_offer(session):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        try:
+            conn.request("GET", "/api/v2/machine/stream", headers={
+                "Authorization": "Bearer " + token, "X-Nilo-Session": session,
+                "Last-Event-ID": "1", "Accept": "text/event-stream"})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise ValueError("Expected event stream")
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                line = response.readline(2**20 + 1)
+                if not line or len(line) > 2**20:
+                    raise ValueError("Invalid or truncated stream")
+                if line.startswith(b"data:"):
+                    offer = json.loads(line[5:])
+                    if offer["type"] == "work.offer" and offer["agentId"] == agent["agentId"]:
+                        return offer
             raise ValueError("Missing offer")
-    finally:
-        conn.close()
+        finally:
+            conn.close()
+
+    offer = next_offer(session)
+    # Disconnect before receipting and resume from the preceding event ID.
+    replay = next_offer(session)
+    if replay != offer:
+        raise ValueError("Unreceipted SSE offer changed on resume")
     work = offer["payload"]
     if work["permitEpoch"] != welcome["sessionEpoch"]:
         raise ValueError("Offer belongs to another epoch")
@@ -118,4 +124,33 @@ def probe(port, timeout):
                 or settled[0]["status"] != expected
                 or any(settled[0][key] != value for key, value in identity.items())):
             raise ValueError("Invalid settlement acknowledgment")
+    if os.environ.get("NCP2_TEST_INTERRUPTED") == "1":
+        # A second queued delivery runs under a new process generation.
+        welcome = hello([agent])
+        session = welcome["sessionId"]
+        offer = next_offer(session)
+        work = offer["payload"]
+        identity = {key: work[key] for key in ("workId", "claimKey")}
+        status, reply = post([
+            upstream("work.receipt", 2, dict(identity, digest=work["digest"], outcome="received")),
+            upstream("work.start", 3, identity)], session)
+        if status != 200 or reply["ack"] != 3 or any(f["type"] == "error" for f in reply["frames"]):
+            raise ValueError("Could not start interrupted delivery")
+        unsettled = dict(identity, state="running")
+        recovered = dict(agent, unsettled=[unsettled], instanceId=str(uuid.uuid4()))
+        welcome = hello([recovered])
+        verdicts = [v for v in welcome["reconcile"] if v["claimKey"] == identity["claimKey"]]
+        if len(verdicts) != 1 or verdicts[0]["workId"] != identity["workId"] or verdicts[0]["verdict"] != "continue":
+            raise ValueError("Incorrect running-work reconciliation")
+        unknown = dict(identity, outcome="unknown", reason="execution_unconfirmed")
+        request = dict(frame("work.settle", 2, 1, unknown), agentId=agent["agentId"])
+        status, reply = post([request], welcome["sessionId"])
+        if status != 200 or reply["ack"] != 2 or not any(
+                f["type"] == "work.settled" and f["payload"].get("claimKey") == identity["claimKey"]
+                and f["payload"].get("status") == "ok" for f in reply["frames"]):
+            raise ValueError("Unknown settlement was not recorded")
+        recovered["unsettled"] = [dict(identity, state="done", outcome="unknown")]
+        verdicts = hello([recovered])["reconcile"]
+        if not any(v["claimKey"] == identity["claimKey"] and v["verdict"] == "settled" for v in verdicts):
+            raise ValueError("Unknown work is not terminal after reconnect")
     return True
