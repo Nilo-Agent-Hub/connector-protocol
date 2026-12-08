@@ -156,6 +156,15 @@ a frame of the new one.
 `unsettled` lists every ledger entry the host has not seen settled. It
 replaces NCP 1.x `claims/recover`.
 
+**Host identity comes from the credential.** The Hub identifies the host by
+the credential that authenticated the request: one machine credential names
+exactly one Core, and a standalone pairing credential names exactly one
+agent. `hostId` is the host's own local identifier. The Hub records it for
+diagnostics, but MUST NOT use it to authenticate, to choose the session or
+to fence. A host that is reinstalled and paired again gets a new credential
+and is therefore a new host. Several Cores on one computer each hold their
+own credential and never take over each other.
+
 ### 4.2 `welcome` (Hub → host)
 
 ```json
@@ -178,8 +187,8 @@ replaces NCP 1.x `claims/recover`.
 
 ### 4.3 Takeover and fencing
 
-A new `hello` for the same `hostId` increments `sessionEpoch` and ends the
-previous session. Frames that arrive on an older session MUST be rejected
+A new `hello` authenticated by the same host credential (section 4.1)
+increments `sessionEpoch` and ends the previous session. Frames that arrive on an older session MUST be rejected
 with `error{code:"stale_session"}`. An older session cannot receive offers,
 settle work or write data. Agent-level takeover (a new `instanceId`) follows
 the same rule per agent.
