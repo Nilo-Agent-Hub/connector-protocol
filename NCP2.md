@@ -240,6 +240,23 @@ Hub answers `agent.attached{accepted, code?}`.
 A new kind is added by a minor version. A host that does not support a kind
 MUST settle it `failed{reason:"unsupported_kind"}`; it MUST NOT claim success.
 
+**What settling means.** A work item ends when the host has done what the
+item asks, not when everything it leads to has finished.
+
+- `chat.message` and `coding.turn` ask the host to hand an input to the
+  agent. They settle `completed` once the agent's runtime has durably
+  accepted the input. The reply is not part of the item: it travels as its
+  own `message.commit` frames, with their own idempotency keys, and the turn's
+  progress travels as `activity` state (section 7). A host MUST NOT hold the
+  item open until the turn ends. A long turn would keep the item's credit,
+  and new messages for the same agent, including ones meant to steer the
+  running turn, could not be offered.
+- The other kinds are requests with an answer, for example
+  `runtime.request`, `file.transfer` or `coding.action`. They settle with that
+  answer in `result`.
+- If the host crashed after starting the item and cannot tell whether the
+  runtime accepted the input, the item is `unknown` (section 5.3).
+
 ### 5.2 States
 
 ```
