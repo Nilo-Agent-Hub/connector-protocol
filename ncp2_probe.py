@@ -203,6 +203,30 @@ def probe(port, timeout):
                     or results[0]["callId"] != call_id or results[0]["ok"] is not False
                     or results[0]["error"]["code"] != expected):
                 raise ValueError("Missing or incorrect operation failure")
+    if os.environ.get("NCP2_TEST_UNSUPPORTED_OUTPUT") == "1":
+        # Limited implementation profile. Unsupported frame kinds are
+        # permanent rejections; an unsupported operation returns a result.
+        seq = 9 if os.environ.get("NCP2_TEST_OP_ERRORS") == "1" else 7
+        call_id = str(uuid.uuid4())
+        conversation = work["conversationId"]
+        batch = [
+            upstream("state.set", seq, {"agentId": agent["agentId"], "key": "activity:" + conversation,
+                                        "value": {"state": "running"}, "rev": 1}),
+            upstream("draft.delta", seq+1, {"conversationId": conversation, "messageId": "018fa123-4567-7000-8000-0123456789ab", "offset": 0, "text": "test"}),
+            upstream("op.call", seq+2, {"op": "conversation.create", "callId": call_id,
+                                        "idempotencyKey": str(uuid.uuid4()), "args": {}}),
+            upstream("work.settle", seq+3, settlement),
+        ]
+        status, reply = post(batch, session)
+        errors = [(f["payload"]["refSeq"], f["payload"]["code"]) for f in reply["frames"] if f["type"] == "error"]
+        results = [f["payload"] for f in reply["frames"] if f["type"] == "op.result"]
+        settled = [f["payload"] for f in reply["frames"] if f["type"] == "work.settled"]
+        if (status != 200 or reply["ack"] != seq+3 or errors != [(seq,"unknown_type"), (seq+1,"unknown_type")]
+                or len(results) != 1 or results[0]["callId"] != call_id or results[0]["ok"] is not False
+                or results[0]["error"]["code"] != "unavailable" or results[0]["error"]["retryable"] is not False
+                or len(settled) != 1 or settled[0]["status"] != "duplicate"):
+            raise ValueError("Unsupported output profile blocked a valid settlement")
+        print("unsupported in this version: state, draft streaming, write operations; rejection semantics passed")
     if os.environ.get("NCP2_TEST_INTERRUPTED") == "1":
         # A second queued delivery runs under a new process generation.
         welcome = hello([agent])
