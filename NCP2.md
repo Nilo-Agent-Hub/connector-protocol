@@ -214,9 +214,17 @@ the same rule per agent.
 
 ### 4.4 Agent changes during a session
 
-`agent.attach` (with the same per-agent object as in `hello`) and
-`agent.detach{agentId}` add or remove agents without a new session. The
-Hub answers `agent.attached{accepted, code?}`.
+`agent.attach` (with the same per-agent object as in `hello`, including
+`unsettled`) and `agent.detach{agentId}` add or remove agents without a new
+session. The Hub answers `agent.attached{accepted, code?, reconcile}`.
+
+`reconcile` holds the verdicts (section 4.2) for that agent's `unsettled`
+entries, exactly as `welcome.reconcile` would, and is `[]` when the list is
+empty. A `permit` verdict authorizes the item under the current
+`sessionEpoch`. An agent that comes back after a crash usually has unsettled
+entries, and other agents may already hold the session. So the host MUST NOT
+refuse to attach an agent because it has unsettled entries, and MUST NOT end
+the session just to reconcile one agent.
 
 ## 5. Work
 
