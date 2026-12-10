@@ -460,7 +460,7 @@ that predate NCP 1.2 may the Hub supply unreported fields from its own fallback
 profile. `codexDefaults` on a runtime view is a
 read-only projection of `selectionDefaults`; the Hub stores one copy.
 
-#### Native file-change activity detail
+#### Reference dispatch
 
 A coding host first registers using the existing request shape. A gateway
 supporting reference dispatch advertises `offersDispatchByRef:true`. A host
@@ -475,6 +475,13 @@ If a mapping is absent, resume the supplied reference. A confirmed missing
 session rejects the work with error `session_missing`; retain the reference.
 Permission and transport errors cannot establish absence. Queue pauses and
 binding authorization still apply.
+
+After an explicit user decision to start over, the gateway sends the next
+negotiated delivery with `newSession:true` and omits `sessionRef`. The host
+discards the superseded mapping, starts a new session and reports its reference.
+Replaying the same delivery must not reset the new mapping again.
+
+#### Native file-change activity detail
 
 A gateway may opt in with `nativeFileChanges:true` in the existing coding-connect
 response. After negotiation, `runtimeActivity.detail` may contain
