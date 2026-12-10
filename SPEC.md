@@ -462,6 +462,20 @@ read-only projection of `selectionDefaults`; the Hub stores one copy.
 
 #### Native file-change activity detail
 
+A coding host first registers using the existing request shape. A gateway
+supporting reference dispatch advertises `offersDispatchByRef:true`. A host
+may then register the same instance with `dispatchByRef:true` and
+`resumeByRef:true` (or false if native resume is unavailable). Only the
+response `dispatchByRef:true` enables reference dispatch for that instance.
+Hosts using legacy gateways continue their normal session reconciliation.
+
+An opted-in delivery can include an opaque `sessionRef` identifying the
+native session previously reported for this topic. Preserve local mappings.
+If a mapping is absent, resume the supplied reference. A confirmed missing
+session rejects the work with error `session_missing`; retain the reference.
+Permission and transport errors cannot establish absence. Queue pauses and
+binding authorization still apply.
+
 A gateway may opt in with `nativeFileChanges:true` in the existing coding-connect
 response. After negotiation, `runtimeActivity.detail` may contain
 `{type:"edit",changes:[{path,kind,diff,previousPath?,truncated?}],truncated?}`.

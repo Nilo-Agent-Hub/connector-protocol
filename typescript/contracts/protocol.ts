@@ -221,6 +221,7 @@ export interface Message {
   input?: CodingInput;
 }
 export interface Delivery {
+  sessionRef?: string;
   id: string;
   conversation: Conversation;
   message: Message;
