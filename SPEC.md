@@ -469,6 +469,22 @@ may then register the same instance with `dispatchByRef:true` and
 response `dispatchByRef:true` enables reference dispatch for that instance.
 Hosts using legacy gateways continue their normal session reconciliation.
 
+A gateway supporting takeover of existing native bindings also advertises
+`offersNativeBindingTakeover:true`. A host requiring takeover waits for both
+offers before sending `takeOverNativeBindings:true` alongside both reference
+flags. It switches to ordinary output only after the response acknowledges
+both `dispatchByRef:true` and `takeOverNativeBindings:true`. A gateway
+without this offer continues to receive the legacy registration shape.
+
+Acknowledged takeover is durable for the host across disconnect, standby and
+instance replacement. Later registration without the optional fields does
+not reclassify its topics. Deliveries still require a live negotiated
+reference-dispatch instance. On first dispatch of an eligible binding, the
+gateway supplies its opaque reference and marks the binding stale atomically.
+Converted bindings remain inactive. Existing history and revoked bindings
+are preserved. A host that only negotiates reference dispatch retains its
+existing native-binding behavior.
+
 An opted-in delivery can include an opaque `sessionRef` identifying the
 native session previously reported for this topic. Preserve local mappings.
 If a mapping is absent, resume the supplied reference. A confirmed missing
