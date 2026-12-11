@@ -460,6 +460,43 @@ that predate NCP 1.2 may the Hub supply unreported fields from its own fallback
 profile. `codexDefaults` on a runtime view is a
 read-only projection of `selectionDefaults`; the Hub stores one copy.
 
+#### Reference dispatch
+
+A coding host first registers using the existing request shape. A gateway
+supporting reference dispatch advertises `offersDispatchByRef:true`. A host
+may then register the same instance with `dispatchByRef:true` and
+`resumeByRef:true` (or false if native resume is unavailable). Only the
+response `dispatchByRef:true` enables reference dispatch for that instance.
+Hosts using legacy gateways continue their normal session reconciliation.
+
+A gateway supporting takeover of existing native bindings also advertises
+`offersNativeBindingTakeover:true`. A host requiring takeover waits for both
+offers before sending `takeOverNativeBindings:true` alongside both reference
+flags. It switches to ordinary output only after the response acknowledges
+both `dispatchByRef:true` and `takeOverNativeBindings:true`. A gateway
+without this offer continues to receive the legacy registration shape.
+
+Acknowledged takeover is durable for the host across disconnect, standby and
+instance replacement. Later registration without the optional fields does
+not reclassify its topics. Deliveries still require a live negotiated
+reference-dispatch instance. On first dispatch of an eligible binding, the
+gateway supplies its opaque reference and marks the binding stale atomically.
+Converted bindings remain inactive. Existing history and revoked bindings
+are preserved. A host that only negotiates reference dispatch retains its
+existing native-binding behavior.
+
+An opted-in delivery can include an opaque `sessionRef` identifying the
+native session previously reported for this topic. Preserve local mappings.
+If a mapping is absent, resume the supplied reference. A confirmed missing
+session rejects the work with error `session_missing`; retain the reference.
+Permission and transport errors cannot establish absence. Queue pauses and
+binding authorization still apply.
+
+After an explicit user decision to start over, the gateway sends the next
+negotiated delivery with `newSession:true` and omits `sessionRef`. The host
+discards the superseded mapping, starts a new session and reports its reference.
+Replaying the same delivery must not reset the new mapping again.
+
 #### Native file-change activity detail
 
 A gateway may opt in with `nativeFileChanges:true` in the existing coding-connect

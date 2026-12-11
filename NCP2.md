@@ -144,7 +144,7 @@ a frame of the new one.
   "hostVersion":"2.0.0","hostGeneration":"<uuid per process start>",
   "agents":[{
     "agentId":"<uuid>","instanceId":"<uuid per connector process>",
-    "manifestDigest":"sha256:…",
+    "declaration":{"schemaVersion":1,"id":"org.example.echo","name":"Example Echo","version":"1.0.0","protocol":{"major":1,"minor":3},"capabilities":["channel.receive","channel.send"]},
     "ready":true,
     "config":{"capabilities":7,"bindings":42,"runtime_connections":3},
     "credits":{"delivery":8,"control":16,"runtime":8,"interaction":8},
@@ -155,6 +155,34 @@ a frame of the new one.
 
 `unsettled` lists every ledger entry the host has not seen settled. It
 replaces NCP 1.x `claims/recover`.
+
+**Each agent carries its complete running declaration.** `declaration` is
+the declaration of the package that is actually running, in the same form as
+in `SPEC.md`. The Hub validates it and applies the rules of "Declaration and
+approval" and "Declaration upgrades" exactly as for an NCP 1.x handshake: it
+must match the current or the approved candidate declaration, and the
+agent's work is limited to the capabilities of the one it matched. Because the
+host sends the whole declaration, the Hub needs no history of earlier
+packages, and a package rolled back to its previous approved declaration is
+recognised directly. The declaration's `protocol` field keeps its meaning
+from `SPEC.md`: moving a host to the NCP 2 transport does not change it and
+needs no new pairing or approval. The Hub computes any digest it needs from the
+declaration it received. It never compares a digest computed by the host.
+
+An agent whose declaration does not match is refused on its own, in
+`welcome.agents`, with `accepted:false` and `code:"approval_mismatch"`.
+Other agents in the same `hello` are unaffected. A version-only change that
+cannot be stored yet because the agent has work in flight is refused with
+`code:"busy"`, and the host retries with `agent.attach` later.
+
+**Host identity comes from the credential.** The Hub identifies the host by
+the credential that authenticated the request: one machine credential names
+exactly one Core, and a standalone pairing credential names exactly one
+agent. `hostId` is the host's own local identifier. The Hub records it for
+diagnostics, but MUST NOT use it to authenticate, to choose the session or
+to fence. A host that is reinstalled and paired again gets a new credential
+and is therefore a new host. Several Cores on one computer each hold their
+own credential and never take over each other.
 
 ### 4.2 `welcome` (Hub → host)
 
@@ -178,17 +206,25 @@ replaces NCP 1.x `claims/recover`.
 
 ### 4.3 Takeover and fencing
 
-A new `hello` for the same `hostId` increments `sessionEpoch` and ends the
-previous session. Frames that arrive on an older session MUST be rejected
+A new `hello` authenticated by the same host credential (section 4.1)
+increments `sessionEpoch` and ends the previous session. Frames that arrive on an older session MUST be rejected
 with `error{code:"stale_session"}`. An older session cannot receive offers,
 settle work or write data. Agent-level takeover (a new `instanceId`) follows
 the same rule per agent.
 
 ### 4.4 Agent changes during a session
 
-`agent.attach` (with the same per-agent object as in `hello`) and
-`agent.detach{agentId}` add or remove agents without a new session. The
-Hub answers `agent.attached{accepted, code?}`.
+`agent.attach` (with the same per-agent object as in `hello`, including
+`unsettled`) and `agent.detach{agentId}` add or remove agents without a new
+session. The Hub answers `agent.attached{accepted, code?, reconcile}`.
+
+`reconcile` holds the verdicts (section 4.2) for that agent's `unsettled`
+entries, exactly as `welcome.reconcile` would, and is `[]` when the list is
+empty. A `permit` verdict authorizes the item under the current
+`sessionEpoch`. An agent that comes back after a crash usually has unsettled
+entries, and other agents may already hold the session. So the host MUST NOT
+refuse to attach an agent because it has unsettled entries, and MUST NOT end
+the session just to reconcile one agent.
 
 ## 5. Work
 
@@ -211,6 +247,23 @@ Hub answers `agent.attached{accepted, code?}`.
 
 A new kind is added by a minor version. A host that does not support a kind
 MUST settle it `failed{reason:"unsupported_kind"}`; it MUST NOT claim success.
+
+**What settling means.** A work item ends when the host has done what the
+item asks, not when everything it leads to has finished.
+
+- `chat.message` and `coding.turn` ask the host to hand an input to the
+  agent. They settle `completed` once the agent's runtime has durably
+  accepted the input. The reply is not part of the item: it travels as its
+  own `message.commit` frames, with their own idempotency keys, and the turn's
+  progress travels as `activity` state (section 7). A host MUST NOT hold the
+  item open until the turn ends. A long turn would keep the item's credit,
+  and new messages for the same agent, including ones meant to steer the
+  running turn, could not be offered.
+- The other kinds are requests with an answer, for example
+  `runtime.request`, `file.transfer` or `coding.action`. They settle with that
+  answer in `result`.
+- If the host crashed after starting the item and cannot tell whether the
+  runtime accepted the input, the item is `unknown` (section 5.3).
 
 ### 5.2 States
 
@@ -281,12 +334,23 @@ The host MUST record "started" locally before calling an external system.
 | `status` | Meaning |
 |---|---|
 | `ok` | Recorded. Drop the ledger entry. |
-| `duplicate` | Already recorded with the same `claimKey` and `resultDigest`. Drop the ledger entry. |
+| `duplicate` | Already recorded with the same `claimKey` and the same settlement content (see below). Drop the ledger entry. |
 | `fenced` | The item now belongs to a newer claim. Drop the ledger entry; the result was not applied. |
-| `conflict` | Same `claimKey`, different `resultDigest`. The Hub quarantines it as `unknown`. |
+| `conflict` | Same `claimKey`, different settlement content. The Hub quarantines it as `unknown`. |
 
 If `work.settled` is lost, the host resends the same `work.settle`; the
 response is `duplicate`.
+
+**Duplicate or conflict is decided by content, not by digest.** The
+settlement content is `outcome`, `reason` and `result`. Two settles for one
+`claimKey` are the same when these three are equal as JSON values: object
+key order and whitespace do not matter, and an absent `reason` equals an
+absent `reason`. `resultDigest` is optional and informational. The Hub MUST
+NOT use it to decide: equal content with different or missing digests is
+`duplicate`, and different content with equal digests is `conflict`. Hosts
+in different languages serialize JSON differently, so a host-computed
+digest is not a reliable identity. The Hub MAY keep only its own hash of the
+decoded content instead of the content itself.
 
 **`work.cancel`** (Hub → host): asks the host to stop `workId`. The host
 settles with `failed{reason:"cancelled"}`, or with its real outcome if the
@@ -492,13 +556,25 @@ Bytes never travel inside frames:
   adds its own guarantees:
   - Core keeps the host ledger (section 5.5) and the upstream outbox. A
     connector MAY therefore keep only in-memory state, provided it reports
-    `work.start` before calling its upstream and settles after.
+    `work.start`, waits for Core to acknowledge it (below), and only then
+    calls its upstream, and settles after.
   - Core caches configuration, and pushes `config.set` to the connector
     without contacting the Hub.
   - Core de-duplicates `state.set` against its last value and coalesces
     `draft.delta` per 50 ms before sending upstream.
 - **Acknowledgement:** a connector acknowledges a pushed offer with
   `work.receipt`; Core treats that as the connector's durable acceptance.
+- **Durable acknowledgement from Core:** on Local Transport the envelope
+  `ack` that Core sends means "durably recorded", not just "read". Core MUST
+  write a connector frame's effect to its ledger or outbox before its `seq` is
+  covered by an `ack`. Core sends the `ack` within 100 ms. When it has no
+  other frame for the connector it sends `{"v":2,"type":"ack","seq":…,"ack":…}`,
+  a frame that carries only the envelope. A connector with an external side
+  effect MUST NOT call its upstream until the `seq` of its `work.start` is
+  acknowledged. If the connection drops before that, it does not start: the
+  item is still `received` in Core's ledger, and reconcile decides it
+  (`permit` or `cancel`). A crash between the acknowledgement and the settle
+  is the `unknown` case of section 5.3.
 - **Standalone hosts:** a connector without Core speaks Hub Stream
   (section 3) with `hostKind:"standalone"`, exactly one agent, and its own
   pairing credential. It MUST implement the ledger itself.
@@ -525,7 +601,10 @@ The conformance suite (`conformance.py --ncp2`) MUST cover at least:
    idempotent commit retry.
 10. **Operations:** write-op idempotency, read ops that are not persisted,
     and `unavailable` for unimplemented ops.
-11. **Local Transport:** secret check, multiplexing, and ledger ownership.
+11. **Local Transport:** secret check, multiplexing, ledger ownership, and
+    no upstream call before `work.start` is acknowledged; a connection drop
+    between `work.start` and its `ack` leaves the item startable after
+    reconcile, never `unknown`.
 12. **Outbox:** a permanently rejected frame between two valid ones does not
     stop the second; a deferred frame is resent after `retryAfterMs`; a late
     POST from a taken-over session, including an empty keepalive, gets
