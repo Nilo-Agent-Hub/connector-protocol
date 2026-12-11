@@ -92,6 +92,53 @@ export interface Conversation {
   /** Fresh native coding turn on this topic; absent when idle or unconfirmed. */
   codingActivity?: "running" | "waiting";
 }
+export type ArtifactRole = 'report' | 'preview' | 'deliverable' | 'data' | 'interactive';
+export type InteractiveCapability =
+  | 'assets.read'
+  | 'state.store'
+  | 'chat.compose'
+  | 'ui.message'
+  | 'media.image.generate'
+  | 'media.speech.generate'
+  | 'space.items.read'
+  | 'space.items.create';
+
+export interface InteractiveAssetRef {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  alias?: string;
+}
+
+export interface InteractiveArtifactMeta {
+  appId?: string;
+  summary?: string;
+  /** 1-based immutable version assigned at bind time within (conversationId, appId). */
+  version?: number;
+  capabilities: InteractiveCapability[];
+  assets: InteractiveAssetRef[];
+}
+
+export interface AttachmentArtifactInput {
+  title?: string;
+  role?: ArtifactRole;
+  app?: {
+    appId?: string;
+    summary?: string;
+    capabilities?: InteractiveCapability[];
+    assetIds?: string[];
+    assetAliases?: Record<string, string>;
+  };
+}
+
+export interface InteractiveMessageContext {
+  appId?: string;
+  artifactAttachmentId: string;
+  selectedAssetIds?: string[];
+  data?: unknown;
+}
+
 export interface Attachment {
   id: string;
   name: string;
@@ -102,6 +149,12 @@ export interface Attachment {
   source?: "remote";
   /** Connection presence only; does not guarantee the source file still exists. */
   agentOnline?: boolean;
+  /** Optional human-readable deliverable title declared at message bind time. */
+  title?: string;
+  /** Optional semantic deliverable role declared at message bind time. */
+  role?: ArtifactRole;
+  /** Present for role='interactive' sandboxed interactive HTML apps. */
+  app?: InteractiveArtifactMeta;
 }
 export type DeliveryStatus = "received" | "sending" | "delivered" | "failed";
 export type MessageKind = "chat" | "activity" | "system";
@@ -216,6 +269,8 @@ export interface Message {
   text: string;
   attachments: Attachment[];
   sticker?: StickerMessageContent;
+  /** Optional structured context attached when the user submits from an interactive view. */
+  interactiveContext?: InteractiveMessageContext;
   status: DeliveryStatus;
   error: string | null;
   createdAt: string;

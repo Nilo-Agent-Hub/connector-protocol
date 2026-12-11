@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Package connectorprotocol defines the independently implementable NCP v1 contract (1.3).
+// Package connectorprotocol defines the independently implementable NCP v1 contract (1.4).
 package connectorprotocol
 
 import (
@@ -14,8 +14,8 @@ import (
 	"unicode/utf8"
 )
 
-const Version = "1.3.0"
-const ProtocolMinor = 3
+const Version = "1.4.0"
+const ProtocolMinor = 4
 
 const InstanceHeader = "X-Nilo-Connector-Instance"
 const LeaseSeconds = 90

@@ -445,8 +445,11 @@ Rules:
 - **`draft.delta{messageId, conversationId, offset, text}`**: append-only
   text, not durable. The Hub forwards it to devices.
 - **`message.commit{messageId, conversationId, revision, final, body}`**:
-  the durable version. A host MUST commit when at least one of the following
-  happens, whichever comes first:
+  the durable version. `body` may include optional `attachmentIds` and
+  write-once `attachmentArtifacts` metadata (see
+  [INTERACTIVE_APPS.md](INTERACTIVE_APPS.md)); identical replays are idempotent
+  and conflicting artifact metadata returns `conflict`. A host MUST commit when
+  at least one of the following happens, whichever comes first:
   - at least 1 s since the last commit;
   - at least 16 KiB of uncommitted text;
   - a segment or tool boundary;
