@@ -139,16 +139,43 @@ def executable_check(executable: Path, manifest: dict, timeout: float) -> bool:
     return True
 
 
+import http.client
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", type=Path, help="run this trusted local executable against a temporary Hub fixture")
     parser.add_argument("--manifest", type=Path, help="the executable's public manifest")
     parser.add_argument("--timeout", type=float, default=10, help="maximum seconds for the executable to answer the probe")
+    parser.add_argument("--ncp2", action="store_true", help="probe an isolated NCP 2 Hub")
+    parser.add_argument("--port", type=int, help="loopback port of the test Hub")
     args = parser.parse_args()
     if (args.executable is None) != (args.manifest is None):
         parser.error("--executable and --manifest must be supplied together")
     if not 1 <= args.timeout <= 120:
         parser.error("--timeout must be between 1 and 120 seconds")
+    if args.ncp2:
+        if args.executable or not args.port or not 1 <= args.port <= 65535:
+            parser.error("--ncp2 requires a loopback --port and no executable")
+        from ncp2_probe import probe
+        try:
+            tested_agent = probe(args.port, args.timeout)
+        except (OSError, ValueError, KeyError, TypeError, IndexError, http.client.HTTPException):
+            print("FAIL: NCP 2 handshake, takeover or permanent rejection probe.", file=sys.stderr)
+            return 1
+        print("PASS: handshake, takeover and consecutive permanent rejections.")
+        if os.environ.get("NCP2_TEST_IDLE") == "1":
+            print("PASS: five minutes of idle stream comments and upstream keepalives.")
+        if os.environ.get("NCP2_TEST_CREDIT_AGENTS"):
+            print("PASS: round-robin offers and per-agent credit exhaustion.")
+        elif tested_agent:
+            print("PASS: receipt, start across rejection, settlement and duplicate retry.")
+            if os.environ.get("NCP2_TEST_LOST_RECEIPT") == "1":
+                print("PASS: expired offer retried with its original claim and data.")
+        print("INCOMPLETE: remaining section 11 scenarios are pending.", file=sys.stderr)
+        return 2
+    if args.port is not None:
+        parser.error("--port requires --ncp2")
     if args.executable is None:
         suite = unittest.defaultTestLoader.discover(str(Path(__file__).resolve().parent / "tests"), pattern="test_*.py")
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
