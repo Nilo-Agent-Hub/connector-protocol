@@ -105,6 +105,13 @@ export interface Attachment {
 }
 export type DeliveryStatus = "received" | "sending" | "delivered" | "failed";
 export type MessageKind = "chat" | "activity" | "system";
+export type ResumeReason = 'interrupted' | 'failed' | 'quota';
+export interface DeliveryResume {
+  strategy: 'continue' | 'retry';
+  reason: ResumeReason;
+  resumedTurnId?: string;
+  revertBeforeTurnId?: string;
+}
 export interface CodingInputSelection {
   mode: 'queue' | 'steer';
   skillIds: string[];
@@ -126,6 +133,14 @@ export interface CodingInput extends CodingInputSelection {
   failureReason?: 'quota' | (string & {});
   /** Present with `failureReason: 'quota'`. */
   quota?: { resetsAt: string | null; scope: string | null };
+  /** Explicit continuation or zero-progress retry initiated via topic resume. */
+  intent?: 'resume' | 'retry';
+  /** Why the previous turn stopped before resuming. */
+  resumeReason?: ResumeReason;
+  /** Previous native turn ID that stopped before resuming, when known. */
+  resumedTurnId?: string;
+  /** Zero-progress failed native turn ID that may be reverted before retrying. */
+  revertBeforeTurnId?: string;
 }
 /** Native tool output, independent of Git and remote file-read authorization. */
 export interface RuntimeEditDetail {
@@ -227,6 +242,8 @@ export interface Delivery {
   conversation: Conversation;
   message: Message;
   history: Message[];
+  /** Structured continuation/retry context when delivering an explicit turn resume. */
+  resume?: DeliveryResume;
   questionResponse?: {
     requestId: string;
     questions: import('./questions.js').UserQuestion[];
