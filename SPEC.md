@@ -21,6 +21,23 @@ them. A declaration does not grant access. An absent declaration means support
 is unknown; hosts may fall back to a known connector list. Earlier manifests
 remain valid. This addition does not change tool calls or item state transitions.
 
+`notify` publishes `agent_hub_notify`. Only `title` is required. Existing calls
+with `body`, `linkTopic` and priority `normal` or `urgent` remain valid.
+The optional extension adds a summary (up to 300 Unicode code points), a
+category, an HTTPS link without user information (up to 2048 UTF-8 bytes),
+a grouping key and state, and priorities `low` (list only) and `high`.
+The tool maps `dedupeKey` to `dedupe_key` on the wire. Use 1–128 UTF-8
+bytes with no surrounding whitespace, CR, LF or NUL. A state requires a key
+and defaults to `active` for grouped updates. See the catalog for enums.
+
+For `POST /api/connector/notifications`, use the extension only when the
+`notify` entry in `GET /api/connector/capabilities` has `enabled`, `allowed`
+and `extendedNotifications` all set to true. The latter flag describes the
+payload format and grants no additional permission. If a granted peer omits
+the flag, keep accepting legacy calls and reject extended calls locally
+without sending. In particular, never turn a list-only update into a push.
+An uncertain send must not be retried with a different payload.
+
 `turn.artifacts` publishes `agent_hub_present_files`, letting an agent explicitly
 declare deliverable files for the current turn. Connectors upload small files
 and Markdown reports (bundling referenced local images) via `POST /api/attachments`

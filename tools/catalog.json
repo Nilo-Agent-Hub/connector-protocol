@@ -114,7 +114,7 @@
   "notify": [
     {
       "name": "agent_hub_notify",
-      "description": "Send your owner a push notification on their phone and computer. Use it only when the owner needs to know something now and is likely away: you are blocked on their decision, a long task they asked you to report on has finished, or something failed that needs them. Do not use it for routine progress or for a reply you are about to give in this conversation anyway; the owner already sees replies here. Keep the title short and self-explanatory. priority \"urgent\" interrupts even when the owner is looking at this topic; reserve it for time-critical problems. By default the notification links to this topic. Each Agent may send at most 5 per minute and 30 per hour.",
+      "description": "Send a notification to your owner. Use it only when the owner needs to know something now and is likely away: you are blocked on their decision, a long task they asked you to report on has finished, or something failed that needs them. Do not use it for routine progress or for a reply you are about to give in this conversation anyway; the owner already sees replies here. Keep the title short and self-explanatory. priority \"urgent\" interrupts even when the owner is looking at this topic; reserve it for time-critical problems. By default the notification links to this topic. Each Agent may send at most 5 per minute and 30 per hour. Use category action_required when waiting for a decision. Reuse a dedupeKey to group updates on a long task or repeated checks. Priority low adds a list entry without sending a push. Extended fields require server support.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -130,13 +130,51 @@
           "priority": {
             "type": "string",
             "enum": [
+              "low",
               "normal",
+              "high",
               "urgent"
             ]
           },
           "linkTopic": {
             "type": "boolean",
             "description": "Link the notification to this topic (default true)."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "info",
+              "task_result",
+              "alert",
+              "action_required"
+            ]
+          },
+          "link": {
+            "type": "string",
+            "pattern": "^https://",
+            "maxLength": 2048,
+            "description": "HTTPS URL without credentials, up to 2048 UTF-8 bytes."
+          },
+          "dedupeKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Stable group key, up to 128 UTF-8 bytes."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "warning",
+              "critical",
+              "unknown",
+              "resolved"
+            ],
+            "description": "Requires dedupeKey. Defaults to active for a grouped notification."
           }
         },
         "required": [
