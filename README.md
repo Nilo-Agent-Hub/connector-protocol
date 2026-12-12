@@ -19,6 +19,9 @@ private. This does not grant rights to third-party software or APIs.
 
 - [Wire specification](SPEC.md): requests, responses, capabilities, pairing, leases,
   delivery recovery and security boundaries.
+- [Interactive Apps (`nilo.app/v1`)](INTERACTIVE_APPS.md): write-once interactive
+  artifact metadata, MCP Apps aligned JSON-RPC bridge, capability tiers, and
+  sandbox security invariants.
 - [Manifest schema](manifest.schema.json): the machine-readable declaration.
 - [Developer guide](DEVELOPING.md): implementation and packaging walkthrough.
 - [Python SDK](python/ncp.py): standard-library-only client and durable reference

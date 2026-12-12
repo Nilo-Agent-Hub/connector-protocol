@@ -386,7 +386,7 @@
   "turn.artifacts": [
     {
       "name": "agent_hub_present_files",
-      "description": "Declare deliverable files produced in this turn (images, GIFs, Markdown reports, documents or archives) so the user can preview and download them from this reply's turn-files list, including remotely. Always use this tool instead of relying on bare local paths in prose or dumping raw file contents. Files up to the host snapshot limit become immutable Hub snapshots (Markdown reports automatically bundle referenced local images); larger files register as live references when supported. Multiple calls in one turn merge onto the turn's reply without posting separate chat bubbles. Returns canonical attachment URLs you may also link or embed in your reply.",
+      "description": "Declare deliverable files produced in this turn (images, GIFs, Markdown reports, interactive HTML apps, documents or archives) so the user can preview and download them from this reply's turn-files list, including remotely. Always use this tool instead of relying on bare local paths in prose or dumping raw file contents. Files up to the host snapshot limit become immutable Hub snapshots (Markdown reports automatically bundle referenced local images; role='interactive' HTML files must be snapshots <= 2 MiB and may bind local or existing conversation assets and declare bridge capabilities); larger non-interactive files register as live references when supported. Multiple calls in one turn merge onto the turn's reply without posting separate chat bubbles. Returns canonical attachment URLs you may also link or embed in your reply.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -419,7 +419,7 @@
                     "data",
                     "interactive"
                   ],
-                  "description": "Semantic role of the artifact; 'interactive' is reserved for future sandboxed interactive views."
+                  "description": "Semantic role of the artifact. Use 'interactive' for self-contained sandboxed HTML apps using the nilo.app/v1 runtime bridge."
                 },
                 "mode": {
                   "type": "string",
@@ -428,7 +428,80 @@
                     "snapshot",
                     "reference"
                   ],
-                  "description": "Delivery mode: 'auto' (default) uploads immutable snapshots up to the host limit and falls back to live references for larger files."
+                  "description": "Delivery mode: 'auto' (default) uploads immutable snapshots up to the host limit and falls back to live references for larger files. Interactive artifacts require immutable snapshots."
+                },
+                "appId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+                  "description": "Optional logical interactive app identifier (valid only with role='interactive'). Repeated deliveries with the same appId in a conversation form an immutable version chain (v1, v2, ...)."
+                },
+                "summary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "Optional single-line summary shown on the interactive artifact entry card."
+                },
+                "assets": {
+                  "type": "array",
+                  "maxItems": 50,
+                  "description": "Optional related assets bound to an interactive artifact (local file paths within authorized roots or existing canonical Hub attachment references; live remote file references are disallowed).",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4096
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "ref": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4096,
+                            "description": "Local file path or existing canonical attachment ID / URL."
+                          },
+                          "alias": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120,
+                            "description": "Optional stable logical alias used inside the interactive app."
+                          },
+                          "role": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64,
+                            "description": "Optional descriptive asset role (for example 'frame' or 'audio')."
+                          }
+                        },
+                        "required": [
+                          "ref"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "capabilities": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "description": "Optional allowlisted nilo.app/v1 capabilities requested by an interactive artifact. Read/state/compose capabilities are default-granted; ui.message, media.*, and space.items.* must be declared explicitly.",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "assets.read",
+                      "state.store",
+                      "chat.compose",
+                      "ui.message",
+                      "media.image.generate",
+                      "media.speech.generate",
+                      "space.items.read",
+                      "space.items.create"
+                    ]
+                  }
                 }
               },
               "required": [

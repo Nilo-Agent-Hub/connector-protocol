@@ -1,6 +1,6 @@
-# Nilo Connector Protocol 1.3 — hub-http-v1
+# Nilo Connector Protocol 1.4 — hub-http-v1
 
-This document describes the implemented NCP 1.3 profile with text channels and capability-gated extensions. An
+This document describes the implemented NCP 1.4 profile with text channels and capability-gated extensions. An
 independent executable can connect without importing Hub or Link internals or
 being added to a vendor allowlist. The declaration, examples and Python reference
 client in this directory are MIT licensed; implementations may remain proprietary.
@@ -26,8 +26,11 @@ declare deliverable files for the current turn. Connectors upload small files
 and Markdown reports (bundling referenced local images) via `POST /api/attachments`
 when `channel.attachments` is approved, fall back to `files.write` live references
 for oversized files when available, and bind the resulting `attachmentIds` onto
-the turn's reply without emitting separate standalone chat messages. The `role`
-field reserves `"interactive"` for future sandboxed interactive artifact views.
+the turn's reply without emitting separate standalone chat messages. In NCP 1.4,
+`agent_hub_present_files` adds optional interactive artifact metadata (`appId`,
+`summary`, `assets`, `capabilities`) for `role: "interactive"`, delivered as
+write-once `attachmentArtifacts` on message bindings and rendered through the
+`nilo.app/v1` runtime bridge (see [INTERACTIVE_APPS.md](INTERACTIVE_APPS.md)).
 
 `conversation.read` publishes `agent_hub_conversations` and
 `agent_hub_conversation_messages`, letting an agent inspect non-deleted

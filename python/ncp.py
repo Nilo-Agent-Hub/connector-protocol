@@ -25,8 +25,34 @@ import urllib.request
 import uuid
 
 
-VERSION = "1.3.0"
-SUPPORTED_PROTOCOLS = ({"major": 1, "minor": 0}, {"major": 1, "minor": 1}, {"major": 1, "minor": 2}, {"major": 1, "minor": 3})
+VERSION = "1.4.0"
+SUPPORTED_PROTOCOLS = (
+    {"major": 1, "minor": 0},
+    {"major": 1, "minor": 1},
+    {"major": 1, "minor": 2},
+    {"major": 1, "minor": 3},
+    {"major": 1, "minor": 4},
+)
+INTERACTIVE_BRIDGE_PROTOCOL = "nilo.app/v1"
+INTERACTIVE_MCP_APPS_COMPAT = "2026-01-26"
+ARTIFACT_ROLES = ("report", "preview", "deliverable", "data", "interactive")
+INTERACTIVE_DEFAULT_CAPABILITIES = ("assets.read", "state.store", "chat.compose")
+INTERACTIVE_EXPLICIT_CAPABILITIES = (
+    "ui.message",
+    "media.image.generate",
+    "media.speech.generate",
+    "space.items.read",
+    "space.items.create",
+)
+INTERACTIVE_CAPABILITIES = INTERACTIVE_DEFAULT_CAPABILITIES + INTERACTIVE_EXPLICIT_CAPABILITIES
+INTERACTIVE_MAX_ASSET_REFS = 50
+INTERACTIVE_MAX_CAPABILITIES = 16
+INTERACTIVE_MAX_HTML_BYTES = 2 * 1024 * 1024
+INTERACTIVE_MAX_MEDIA_BYTES = 16 * 1024 * 1024
+INTERACTIVE_MAX_STATE_BYTES = 256 * 1024
+INTERACTIVE_MAX_CONTEXT_BYTES = 16 * 1024
+_INTERACTIVE_APP_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_CANONICAL_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 RUNTIME_MODEL_SCOPES = ("draft", "conversation", "defaults")
 # Compatibility contract ids, not Connector identities or arbitrary settings namespaces.
 # Kept in this standalone SDK module so existing copied SDKs and zipapps remain self-contained.
@@ -76,6 +102,136 @@ def validate_session_failure(value) -> None:
 
 def _bounded_text(value) -> bool:
     return isinstance(value, str) and 1 <= len(value) <= 200
+
+
+def _valid_display_line(value, max_len: int) -> bool:
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= max_len
+        and value.strip() == value
+        and all(ord(ch) >= 0x20 and ord(ch) != 0x7F for ch in value)
+    )
+
+
+def normalize_attachment_artifact(value: dict) -> dict:
+    """Validate and canonicalize write-once per-message attachment artifact metadata."""
+    if not isinstance(value, dict) or not set(value) <= {"title", "role", "app"}:
+        raise ValueError("attachmentArtifact")
+    out: dict = {}
+    if "title" in value and value["title"] is not None:
+        title = value["title"].strip() if isinstance(value["title"], str) else None
+        if not _valid_display_line(title, 160):
+            raise ValueError("title")
+        out["title"] = title
+    role = None
+    if "role" in value and value["role"] is not None:
+        role = value["role"].strip() if isinstance(value["role"], str) else None
+        if role not in ARTIFACT_ROLES:
+            raise ValueError("role")
+        out["role"] = role
+    raw_app = value.get("app")
+    if raw_app is None:
+        if not out:
+            raise ValueError("attachmentArtifact")
+        if role == "interactive":
+            out["app"] = {"capabilities": sorted(INTERACTIVE_DEFAULT_CAPABILITIES)}
+        return out
+    if role != "interactive" or not isinstance(raw_app, dict):
+        raise ValueError("app")
+    if not set(raw_app) <= {"appId", "summary", "capabilities", "assetIds", "assetAliases"}:
+        raise ValueError("app")
+    app: dict = {}
+    if "appId" in raw_app and raw_app["appId"] is not None:
+        app_id = raw_app["appId"].strip() if isinstance(raw_app["appId"], str) else ""
+        if not _INTERACTIVE_APP_ID.fullmatch(app_id):
+            raise ValueError("appId")
+        app["appId"] = app_id
+    if "summary" in raw_app and raw_app["summary"] is not None:
+        summary = raw_app["summary"].strip() if isinstance(raw_app["summary"], str) else None
+        if not _valid_display_line(summary, 200):
+            raise ValueError("summary")
+        app["summary"] = summary
+    caps = set(INTERACTIVE_DEFAULT_CAPABILITIES)
+    if "capabilities" in raw_app and raw_app["capabilities"] is not None:
+        raw_caps = raw_app["capabilities"]
+        if not isinstance(raw_caps, list) or len(raw_caps) > INTERACTIVE_MAX_CAPABILITIES:
+            raise ValueError("capabilities")
+        seen_caps: set[str] = set()
+        for cap in raw_caps:
+            if not isinstance(cap, str) or cap not in INTERACTIVE_CAPABILITIES or cap in seen_caps:
+                raise ValueError("capabilities")
+            seen_caps.add(cap)
+            caps.add(cap)
+    app["capabilities"] = sorted(caps)
+    asset_seen: set[str] = set()
+    if "assetIds" in raw_app and raw_app["assetIds"] is not None:
+        raw_assets = raw_app["assetIds"]
+        if not isinstance(raw_assets, list) or len(raw_assets) > INTERACTIVE_MAX_ASSET_REFS:
+            raise ValueError("assetIds")
+        canonical_assets = []
+        for aid in raw_assets:
+            if not isinstance(aid, str) or not _CANONICAL_UUID.fullmatch(aid):
+                raise ValueError("assetIds")
+            lower = aid.lower()
+            if lower in asset_seen:
+                raise ValueError("assetIds")
+            asset_seen.add(lower)
+            canonical_assets.append(lower)
+        if canonical_assets:
+            app["assetIds"] = canonical_assets
+    if "assetAliases" in raw_app and raw_app["assetAliases"] is not None:
+        raw_aliases = raw_app["assetAliases"]
+        if not isinstance(raw_aliases, dict) or len(raw_aliases) > INTERACTIVE_MAX_ASSET_REFS:
+            raise ValueError("assetAliases")
+        aliases: dict[str, str] = {}
+        for aid, alias in raw_aliases.items():
+            if not isinstance(aid, str) or aid.lower() not in asset_seen:
+                raise ValueError("assetAliases")
+            trimmed = alias.strip() if isinstance(alias, str) else None
+            if not _valid_display_line(trimmed, 120):
+                raise ValueError("assetAliases")
+            aliases[aid.lower()] = trimmed
+        if aliases:
+            app["assetAliases"] = aliases
+    out["app"] = app
+    return out
+
+
+def validate_interactive_message_context(value: dict) -> dict:
+    """Validate structured context submitted from an interactive artifact view."""
+    if not isinstance(value, dict) or not set(value) <= {"appId", "artifactAttachmentId", "selectedAssetIds", "data"}:
+        raise ValueError("interactiveContext")
+    encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > INTERACTIVE_MAX_CONTEXT_BYTES:
+        raise ValueError("interactiveContext")
+    out: dict = {}
+    if "appId" in value and value["appId"] is not None:
+        app_id = value["appId"].strip() if isinstance(value["appId"], str) else ""
+        if not _INTERACTIVE_APP_ID.fullmatch(app_id):
+            raise ValueError("appId")
+        out["appId"] = app_id
+    aid = value.get("artifactAttachmentId")
+    if not isinstance(aid, str) or not _CANONICAL_UUID.fullmatch(aid):
+        raise ValueError("artifactAttachmentId")
+    out["artifactAttachmentId"] = aid.lower()
+    if "selectedAssetIds" in value and value["selectedAssetIds"] is not None:
+        raw_ids = value["selectedAssetIds"]
+        if not isinstance(raw_ids, list) or len(raw_ids) > INTERACTIVE_MAX_ASSET_REFS:
+            raise ValueError("selectedAssetIds")
+        seen: set[str] = set()
+        ids = []
+        for item in raw_ids:
+            if not isinstance(item, str) or not _CANONICAL_UUID.fullmatch(item):
+                raise ValueError("selectedAssetIds")
+            lower = item.lower()
+            if lower in seen:
+                raise ValueError("selectedAssetIds")
+            seen.add(lower)
+            ids.append(lower)
+        out["selectedAssetIds"] = ids
+    if "data" in value:
+        out["data"] = value["data"]
+    return out
 
 
 def validate_generic_runtime_capabilities(capabilities: dict) -> None:

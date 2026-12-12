@@ -66,8 +66,8 @@ class GatewayError(Exception):
 def manifest_from(path):
     with open(path, encoding="utf-8") as stream:
         value = json.load(stream)
-    if value.get("schemaVersion") != 1 or value.get("protocol") not in ({"major": 1, "minor": 1}, {"major": 1, "minor": 2}, {"major": 1, "minor": 3}):
-        raise ValueError("NCP 1.1–1.3 manifest required")
+    if value.get("schemaVersion") != 1 or value.get("protocol") not in ({"major": 1, "minor": 1}, {"major": 1, "minor": 2}, {"major": 1, "minor": 3}, {"major": 1, "minor": 4}):
+        raise ValueError("NCP 1.1–1.4 manifest required")
     if not {"channel.receive", "channel.send"}.issubset(value.get("capabilities", [])):
         raise ValueError("NCP channel capabilities required")
     return value
