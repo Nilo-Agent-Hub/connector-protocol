@@ -645,7 +645,7 @@
   "space.issues.v1": [
     {
       "name": "agent_hub_issues",
-      "description": "Collaborate on Space open issues from a space topic or an ordinary conversation (when you are a member of that space). Actions: list (filter by lifecycle, workStatus, assigneeAgentId, needsHuman, repo, limit), get (itemId), create (title, optional goal/workStatus/assigneeAgentId/operationId), update (itemId, optional workStatus/assigneeAgentId/expectedVersion), comment (itemId, body, optional mentions/operationId/causalRootId), link (itemId, relation, targetKind, repo, number, url, optional externalNodeId/primarySync), review (itemId, repo, pullNumber, headSha, verdict, optional authorAgentId/summary), resolve_review (itemId, reviewId), request_human (itemId, kind, prompt, optional reason/actionPayload/resumeAgentId), request_merge (itemId, repo, pullNumber, baseBranch, headSha, headTreeSha, changedFiles, verification, optional authorAgentId/closesIssuesOnMerge/triggersDeployOnMerge/operationId), record_pr_attribution (repo, pullNumber, headSha, optional authorAgentId), close_issue (itemId, optional reason/operationId), reopen_issue (itemId, optional reason/operationId). In a space-bound topic spaceId defaults to that space; in an ordinary conversation pass spaceId explicitly.",
+      "description": "Collaborate on Space open issues from a space topic or an ordinary conversation (when you are a member of that space). Actions: list (filter by lifecycle, workStatus, assigneeAgentId, needsHuman, repo, limit), get (itemId), create (title, operationId, optional goal/workStatus/assigneeAgentId), update (itemId, optional workStatus/assigneeAgentId/expectedVersion), comment (itemId, body, operationId, optional mentions[<=5]/causalRootId), link (itemId, relation, targetKind, repo, number, url, optional externalNodeId [required when relation=tracks & targetKind=github_issue or primarySync=true]/primarySync), review (itemId, repo, pullNumber, headSha, verdict, optional authorAgentId/summary), resolve_review (itemId, reviewId), request_human (itemId, kind, prompt, optional reason/actionPayload/resumeAgentId), request_merge (itemId, repo, pullNumber, baseBranch, headSha, headTreeSha, changedFiles, verification{sourceSha,treeSha,verified,runUrl}, operationId, optional authorAgentId/closesIssuesOnMerge/triggersDeployOnMerge), record_pr_attribution (repo, pullNumber, headSha, optional authorAgentId), close_issue (itemId, operationId, optional reason/externalNodeId), reopen_issue (itemId, operationId, optional reason/externalNodeId). In a space-bound topic spaceId defaults to that space; in an ordinary conversation pass spaceId explicitly.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -739,7 +739,8 @@
           },
           "mentions": {
             "type": "array",
-            "maxItems": 10,
+            "maxItems": 5,
+            "uniqueItems": true,
             "items": {
               "type": "string",
               "format": "uuid"
@@ -763,7 +764,7 @@
             "enum": [
               "github_issue",
               "github_pr",
-              "nilo_item"
+              "space_item"
             ]
           },
           "repo": {
@@ -828,8 +829,7 @@
               "merge_approval",
               "decision",
               "unblock",
-              "close_confirm",
-              "circuit_break"
+              "close_confirm"
             ]
           },
           "prompt": {
@@ -877,13 +877,15 @@
               },
               "runUrl": {
                 "type": "string",
+                "minLength": 1,
                 "maxLength": 2000
               }
             },
             "required": [
               "sourceSha",
               "treeSha",
-              "verified"
+              "verified",
+              "runUrl"
             ]
           },
           "closesIssuesOnMerge": {
