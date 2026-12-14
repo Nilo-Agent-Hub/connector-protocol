@@ -24,6 +24,14 @@ The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
    local Core (Local Transport, section 10) are the same frames Core
    exchanges with the Hub (Hub Stream, sections 3–9). A connector that runs
    without Core speaks Hub Stream directly as a single-agent host.
+6. **Minimal pointer and work-item contract, not session mirroring.** The Hub
+   holds only agent identity and capability declarations, opaque topic pointers
+   (`sessionRef`, reported by the host and never fabricated or rewritten by the
+   Hub), work-item state, and user-facing messages and artifacts. Full native
+   session histories, session catalogs, and raw tool details remain on the host
+   and are queried on demand (section 8.3). On reconnect, a host reconciles
+   only `unsettled` work items rather than re-uploading session or catalog
+   mirrors.
 
 ## 2. Roles and terms
 
@@ -36,6 +44,7 @@ The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 | **Session** | One Hub Stream connection, identified by `sessionId` and fenced by `sessionEpoch`. |
 | **Work item** | A unit the host must execute and settle: a message delivery, a control action, a runtime request, and so on. |
 | **Claim key** | Hub-issued opaque token naming one execution attempt of one work item. |
+| **Topic pointer (`sessionRef`)** | Opaque native session reference reported by the host for a Hub conversation. The Hub passes it back on work offers and never generates, parses, or rewrites it. |
 
 ## 3. Transport
 
@@ -144,8 +153,9 @@ a frame of the new one.
   "hostVersion":"2.0.0","hostGeneration":"<uuid per process start>",
   "agents":[{
     "agentId":"<uuid>","instanceId":"<uuid per connector process>",
-    "declaration":{"schemaVersion":1,"id":"org.example.echo","name":"Example Echo","version":"1.0.0","protocol":{"major":1,"minor":3},"capabilities":["channel.receive","channel.send"]},
+    "declaration":{"schemaVersion":1,"id":"org.example.echo","name":"Example Echo","version":"1.0.0","protocol":{"major":1,"minor":4},"capabilities":["channel.receive","channel.send"]},
     "ready":true,
+    "sessionRecovery":{"resumeByRef":true,"onMissing":"require_decision"},
     "config":{"capabilities":7,"bindings":42,"runtime_connections":3},
     "credits":{"delivery":8,"control":16,"runtime":8,"interaction":8},
     "unsettled":[{"workId":"<uuid>","claimKey":"…","state":"received|running|done","outcome":"…?"}]
@@ -154,7 +164,45 @@ a frame of the new one.
 ```
 
 `unsettled` lists every ledger entry the host has not seen settled. It
-replaces NCP 1.x `claims/recover`.
+replaces NCP 1.x `claims/recover`. On reconnect, the host reconciles only its
+`unsettled` work items and config versions; it MUST NOT bulk-upload native
+session mirrors, catalogs, or historical transcripts during or after `hello`.
+
+**Session recovery capability (`sessionRecovery`, optional).** Each agent entry
+in `hello` (and `agent.attach`) MAY declare `sessionRecovery` using the same
+schema defined in `manifest.schema.json` and `RuntimeCapabilities`:
+
+```json
+{"resumeByRef": true, "onMissing": "require_decision"}
+```
+
+| Field | Rule |
+|---|---|
+| `resumeByRef` | Required boolean. `true` means the agent can resume an existing native session from an opaque `sessionRef` supplied by the Hub. `false` means reference-based native resume is unavailable. |
+| `onMissing` | Optional enum: `"require_decision"` or `"new_session_with_notice"`. When `resumeByRef` is `true`, `onMissing` MUST NOT be `"new_session_with_notice"` (if omitted, defaults to `"require_decision"`). When `resumeByRef` is `false`, `onMissing` defaults to `"new_session_with_notice"`, and MAY explicitly declare `"require_decision"`. |
+
+- When effective `onMissing` is `"require_decision"` (always required when
+  `resumeByRef:true`), a confirmed missing session returns permanent error
+  `session_missing` (section 5.3); the host and Hub retain the existing
+  `sessionRef`, never silently rebind the topic, and wait for an explicit owner
+  decision to start a new session or cancel.
+- When `resumeByRef:false` with effective `onMissing:"new_session_with_notice"`,
+  the gateway knows the agent cannot resume a prior native session by reference.
+  When the prior session is unrecoverable (for example after a host restart or
+  session eviction), the gateway automatically opens a fresh session by sending
+  `newSession:true` (omitting `sessionRef`) and shows an explicit context-reset
+  notice to the user so prior context loss is visible rather than silent.
+- `sessionRecovery` is a behavioral declaration, not a permission grant: it
+  never grants `native.sessions`, `coding.sessions`, or any other manifest
+  capability. Unknown keys or invalid combinations (such as `resumeByRef:true`
+  with `onMissing:"new_session_with_notice"`) MUST be rejected.
+- If `declaration.sessionRecovery` is present in the approved manifest, a
+  `hello` / `agent.attach` `sessionRecovery` MUST NOT escalate beyond it (for
+  example claiming `resumeByRef:true` when the declaration sets
+  `resumeByRef:false`); mismatches refuse that agent with
+  `code:"approval_mismatch"`. If `hello` omits `sessionRecovery`, the Hub uses
+  `declaration.sessionRecovery` when present, and otherwise keeps legacy
+  compatibility behavior for existing manifests and hosts.
 
 **Each agent carries its complete running declaration.** `declaration` is
 the declaration of the package that is actually running, in the same form as
@@ -295,6 +343,12 @@ request (`work.cancel`), and the host settles.
   session epoch equals `permitEpoch`. After a reconnect, starting an item that
   is still `received` needs a `permit` verdict (section 4.2).
 - `digest` covers `kind` and `data`. The host stores it and echoes it.
+- For reference-dispatched work items (such as `chat.message` and
+  `coding.turn`), `data` MAY carry either the topic's opaque `sessionRef`
+  previously reported by the host, or `newSession:true` (omitting `sessionRef`)
+  when explicitly starting a fresh native session. `sessionRef` and
+  `newSession:true` are mutually exclusive. The Hub MUST pass `sessionRef`
+  unchanged and MUST NOT generate, parse, or rewrite it.
 
 **`work.receipt`** (host → Hub)
 
@@ -307,7 +361,8 @@ local storage **before** sending `received`. A socket read is not a receipt.
 Behind Core, Core MUST NOT send `received` until the connector has
 acknowledged the push on Local Transport (section 10). `rejected` is for
 items the host can never accept (`unsupported_kind`, `agent_unavailable`,
-`digest_mismatch`); a rejected item becomes `failed`.
+`digest_mismatch`, `session_missing`); a rejected item becomes `failed` and is
+never automatically re-offered.
 
 **`work.start`** (host → Hub, optional but RECOMMENDED)
 
@@ -360,6 +415,49 @@ There is no lease renewal frame: a `received` or `running` item is
 not reassigned on a timer; it is resolved through reconcile at the next
 `hello`.
 
+#### Reference dispatch and `session_missing`
+
+NCP 2.0 dispatches topic work by opaque host-owned pointer (`sessionRef`)
+rather than mirroring native session tables into the Hub:
+
+- **Reporting topic pointers:** When a host opens a new native session for a
+  topic (on the first turn or after `newSession:true`), it reports the opaque
+  `sessionRef` back to the Hub in `work.settle` (`result.sessionRef`) and/or
+  `op.call` `native.created`. The Hub persists the pointer as an opaque string
+  and MUST NOT fabricate or alter it.
+- **Confirmed missing session (`session_missing`):** When a work offer supplies
+  `sessionRef` and the host **confirms** that the referenced native session no
+  longer exists, the host MUST fail the item permanently with code
+  `session_missing` — either by settling `work.settle` with
+  `outcome:"failed", reason:"session_missing"` (optional `result` MAY echo the
+  missing `sessionRef` for diagnostics and MUST NOT return a replacement
+  pointer), or by rejecting before execution in `work.receipt` with
+  `outcome:"rejected", code:"session_missing"`.
+- **No false absence claims:** Permission denials, authentication failures,
+  busy locks, timeouts, and transient transport errors cannot establish session
+  absence and MUST NOT return `session_missing`.
+- **Retain pointer; never silently rebind:** On `session_missing`, both the
+  host and the Hub MUST retain the topic's existing `sessionRef`. The host MUST
+  NOT silently create a replacement session or rebind the topic, and the Hub
+  MUST NOT automatically re-offer the failed item.
+- **Owner resolution:** After `session_missing`, the Hub waits for an explicit
+  human decision:
+  - **Open a new session:** the Hub dispatches the next offer with
+    `newSession:true` and omits `sessionRef`. The host discards the superseded
+    mapping, creates a new native session, and reports its new opaque
+    `sessionRef`. Replaying that offer under the same `claimKey` MUST NOT reset
+    the newly created mapping again.
+  - **Cancel:** the work remains failed/cancelled and the original pointer is
+    preserved.
+- **Non-resumable agents (`resumeByRef:false`):** When an agent declares
+  `sessionRecovery:{resumeByRef:false}` with effective
+  `onMissing:"new_session_with_notice"`, the gateway automatically starts a
+  new session with `newSession:true` (omitting `sessionRef`) when the prior
+  session cannot be resumed, and presents an explicit context-reset notice to
+  the user. A non-resumable agent that declares `onMissing:"require_decision"`
+  waits for the same explicit human decision as above before starting a new
+  session.
+
 ### 5.4 Credit
 
 - Credit is flow control, not permission. It is counted per
@@ -392,7 +490,7 @@ size is bounded by in-flight credit plus `unknown` items.
 | `kind` | Replaces (NCP 1.x) | Scope |
 |---|---|---|
 | `capabilities` | `GET /capabilities` | agent |
-| `bindings` | `GET /native/bindings` | agent |
+| `bindings` | `GET /native/bindings` (authorization/pointer metadata only; not session mirror sync) | agent |
 | `runtime_connections` | `GET /runtime/connections` | agent |
 | `profile` | `GET /profile` | agent |
 | `automations` | `GET /automations` | agent |
@@ -422,9 +520,9 @@ never written to durable storage except as an online/offline transition.
 |---|---|---|
 | `ready` | presence windows, `POST /api/machine/presence` | `{ready, observedAt}` |
 | `runtime` | `POST /runtime/report` | runtime version, capabilities, model, quota |
-| `coding.host` | `POST /coding/connect`, `/codex/connect` | host facts for coding sessions |
+| `coding.host` | `POST /coding/connect`, `/codex/connect` | ephemeral host facts (not durable session mirrors) |
 | `activity:<conversationId>` | running, waiting, tool and thinking indicators | `{state, detail?}` |
-| `binding:<bindingId>` | `POST /native/bindings/{id}/state` | binding observation |
+| `binding:<bindingId>` | `POST /native/bindings/{id}/state` | ephemeral binding observation (not durable mirror state) |
 | `interactions` | `POST /interactions/session` | interaction surface readiness |
 
 Rules:
@@ -490,10 +588,7 @@ Everything else is an operation with a request and one result:
 | `question.resolve` | write | `POST /questions/{id}/resolve` |
 | `interaction.create` | write | `POST /conversations/{id}/interactions` |
 | `approval.request` | write | `POST /coding/approvals`, `/codex/approvals` |
-| `coding.session.upsert` | write, **skip if content hash unchanged** | `POST /coding/session`, `/codex/session` |
-| `catalog.upsert` | write, **skip if content hash unchanged** | `POST /native/catalog` |
-| `native.created` | write | `POST /native/created` |
-| `native.ingest` | write | `POST /native/bindings/{id}/ingest` |
+| `native.created` | write | `POST /native/created` (reports host-assigned opaque `sessionRef` topic pointer only) |
 | `notification.create` / `notification.get` | write / read | `POST /notifications`, `GET /notifications/{id}` |
 | `automation.create` / `automation.cancel` | write | `POST /automations`, `…/{id}/cancel` |
 | `delegation.create` / `delegation.cancel` / `delegation.answer` | write | `POST /agent-call/delegations…`, `…/questions/{id}/answer` |
@@ -510,14 +605,34 @@ Everything else is an operation with a request and one result:
 Unknown `op`: `ok:false, code:"unknown_op"`. A Hub that has not implemented
 an op MUST return `code:"unavailable"`, never a fake success.
 
+#### Retired mirror-sync write operations
+
+Under the NCP 2.0 minimal pointer contract, the Hub does not mirror full host
+session state, native session catalogs, or full native transcript ingestion.
+The following NCP 1.x write operations are **deprecated and removed** from the
+NCP 2.0 standard `op.call` vocabulary:
+
+- `coding.session.upsert` (NCP 1.x `POST /coding/session`, `/codex/session`)
+- `catalog.upsert` (NCP 1.x `POST /native/catalog`)
+- `native.ingest` (NCP 1.x `POST /native/bindings/{id}/ingest`)
+
+An NCP 2.0 host MUST NOT send these operations. If a legacy client sends any
+retired mirror-sync operation over `op.call`, the Hub MUST reject it with
+`op.result{ok:false, error:{code:"unavailable", retryable:false, message:"…"}}`
+stating that mirror-sync writes are retired from NCP 2.0 — it MUST NOT persist
+mirror records or return a fake success. Callers that need live native session
+verification, native history, or tool details MUST use on-demand Hub → host
+reads (section 8.3).
+
 ### 8.3 Hub → host reads
 
 `rpc.call{callId, method, args}` / `rpc.result{callId, ok, result|error}`
-lets the Hub ask a host for live data that the host owns, such as remote file
-listings or native session lookups. These calls are memory-only on both
-sides, carry a deadline, and fail with `unavailable` if the host is
-disconnected. Anything whose result must survive a restart is a work item,
-not an RPC.
+lets the Hub ask a host on demand for live data that the host owns — such as
+remote file listings, native session lookups/verification, native history
+inspection, and tool-call or process details — instead of mirroring those
+datasets into the Hub. These calls are memory-only on both sides, carry a
+deadline, and fail with `unavailable` if the host is disconnected. Anything
+whose result must survive a restart is a work item, not an RPC.
 
 ### 8.4 Files
 
@@ -603,7 +718,9 @@ The conformance suite (`conformance.py --ncp2`) MUST cover at least:
 9. **Streaming:** `draft.delta` plus the `message.commit` cadence, and an
    idempotent commit retry.
 10. **Operations:** write-op idempotency, read ops that are not persisted,
-    and `unavailable` for unimplemented ops.
+    and `unavailable` (with `retryable:false`) for unimplemented or retired
+    mirror-sync ops (`coding.session.upsert`, `catalog.upsert`,
+    `native.ingest`).
 11. **Local Transport:** secret check, multiplexing, ledger ownership, and
     no upstream call before `work.start` is acknowledged; a connection drop
     between `work.start` and its `ack` leaves the item startable after
@@ -614,3 +731,9 @@ The conformance suite (`conformance.py --ncp2`) MUST cover at least:
     `stale_session` and applies nothing; after a new `hello` the host sends
     no frame of the old session, and pending commits and write operations
     arrive once under the new session.
+
+Peers implementing the minimal pointer contract additionally verify
+`sessionRecovery` declaration validation (rejecting `resumeByRef:true` with
+`onMissing:"new_session_with_notice"`), `session_missing` pointer retention
+without silent rebinding, explicit `newSession:true` replacement, and
+`unavailable` rejection of retired mirror-sync operations.

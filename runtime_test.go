@@ -68,6 +68,9 @@ func TestGenericRuntimeCapabilityExtensions(t *testing.T) {
 	if contains(GenericRuntimeCapabilityExtensionKeys, "nativeSettings") || !contains(RuntimeCapabilityExtensionKeys, "nativeSettings") {
 		t.Fatal("native settings escaped its compatibility boundary")
 	}
+	if !contains(GenericRuntimeCapabilityExtensionKeys, "sessionRecovery") || !contains(RuntimeCapabilityExtensionKeys, "sessionRecovery") {
+		t.Fatal("sessionRecovery missing from runtime capability extension keys")
+	}
 	for _, native := range []any{"org.example.independent-agent", "", nil, true, map[string]any{"mode": "custom"}} {
 		if ValidateRuntimeCapabilityExtensions(map[string]any{"nativeSettings": native}) == nil {
 			t.Fatal("accepted unknown native settings contract", native)
@@ -96,7 +99,13 @@ func TestProtocolMinorTwoAccepted(t *testing.T) {
 }
 
 func TestValidateSessionFailure(t *testing.T) {
-	good := []map[string]any{{"reason": "quota"}, {"reason": "quota", "resetsAt": "2026-11-28T10:40:00Z", "scope": "5 小时额度"}, {"reason": "future", "resetsAt": nil, "scope": nil}}
+	good := []map[string]any{
+		{"reason": "quota"},
+		{"reason": "quota", "resetsAt": "2026-11-28T10:40:00Z", "scope": "5 小时额度"},
+		{"reason": WorkErrorSessionMissing},
+		{"reason": WorkErrorSessionMissing, "resetsAt": nil, "scope": nil},
+		{"reason": "future", "resetsAt": nil, "scope": nil},
+	}
 	for _, v := range good {
 		if err := ValidateSessionFailure(v); err != nil {
 			t.Fatalf("%v: %v", v, err)

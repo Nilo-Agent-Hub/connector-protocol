@@ -60,6 +60,36 @@ RUNTIME_NATIVE_SETTINGS = ("codex", "claude")
 RUNTIME_MAX_INPUT_LENGTH = 1_000_000
 RUNTIME_MAX_COMMANDS = 64
 _RUNTIME_COMMAND = re.compile(r"/[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+WORK_ERROR_SESSION_MISSING = "session_missing"
+SESSION_MISSING_POLICIES = ("require_decision", "new_session_with_notice")
+NCP2_RETIRED_MIRROR_OPS = ("coding.session.upsert", "catalog.upsert", "native.ingest")
+
+
+def is_ncp2_retired_mirror_op(op: str) -> bool:
+    """True when op is an NCP 1.x mirror-sync write retired from NCP 2.0."""
+    return isinstance(op, str) and op in NCP2_RETIRED_MIRROR_OPS
+
+
+def validate_session_recovery(value) -> None:
+    """Validate a sessionRecovery declaration shared by manifests, NCP 2 hello, and runtime reports."""
+    if not isinstance(value, dict) or not set(value) <= {"resumeByRef", "onMissing"}:
+        raise ValueError("sessionRecovery")
+    if "resumeByRef" not in value or not isinstance(value["resumeByRef"], bool):
+        raise ValueError("resumeByRef")
+    if "onMissing" in value:
+        on_missing = value["onMissing"]
+        if not isinstance(on_missing, str) or on_missing not in SESSION_MISSING_POLICIES:
+            raise ValueError("onMissing")
+        if value["resumeByRef"] is True and on_missing == "new_session_with_notice":
+            raise ValueError("onMissing")
+
+
+def effective_session_missing_policy(value: dict) -> str:
+    """Return the effective missing-session policy after validating sessionRecovery."""
+    validate_session_recovery(value)
+    if "onMissing" in value:
+        return value["onMissing"]
+    return "require_decision" if value["resumeByRef"] else "new_session_with_notice"
 
 
 def validate_turn_runtime(value) -> None:
@@ -271,6 +301,8 @@ def validate_generic_runtime_capabilities(capabilities: dict) -> None:
         enabled = capabilities["nextTurnModel"]
         if not isinstance(enabled, bool) or (enabled and capabilities.get("switchModel") is not True):
             raise ValueError("nextTurnModel")
+    if "sessionRecovery" in capabilities:
+        validate_session_recovery(capabilities["sessionRecovery"])
     if "commands" in capabilities:
         commands = capabilities["commands"]
         if not isinstance(commands, list) or len(commands) > RUNTIME_MAX_COMMANDS:

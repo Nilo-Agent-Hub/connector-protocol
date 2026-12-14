@@ -101,6 +101,42 @@
           }
         }
       ]
+    },
+    "sessionRecovery": {
+      "description": "Optional session recovery declaration for reference-dispatched topics. Behavioral metadata only; grants no additional Hub capability.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resumeByRef"
+      ],
+      "properties": {
+        "resumeByRef": {
+          "type": "boolean"
+        },
+        "onMissing": {
+          "enum": [
+            "require_decision",
+            "new_session_with_notice"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "resumeByRef": {
+            "const": true
+          }
+        },
+        "required": [
+          "resumeByRef"
+        ]
+      },
+      "then": {
+        "properties": {
+          "onMissing": {
+            "const": "require_decision"
+          }
+        }
+      }
     }
   },
   "allOf": [

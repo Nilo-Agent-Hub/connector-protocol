@@ -469,6 +469,7 @@ adapter kind. All fields are optional members of `capabilities`:
 | `nextTurnSettings` | up to 64 unique setting keys | Explicit opt-in to saving these fields for the next turn, including while running or waiting. Requires the gateway opt-in below. |
 | `liveTurnSettings` | up to 64 unique setting keys | Gateway-negotiated subset of `nextTurnSettings` that also applies to subsequent operations in an active turn; see below. |
 | `nextTurnModel` | boolean | Explicit opt-in to saving a conversation's model and optional reasoning effort for the next turn, including while running or waiting. `true` requires `switchModel:true` and the separate gateway opt-in below. |
+| `sessionRecovery` | `{resumeByRef:boolean, onMissing?:"require_decision"\|"new_session_with_notice"}` | Optional session recovery declaration shared with [manifest.schema.json](manifest.schema.json) and [NCP2.md](NCP2.md). `resumeByRef:true` forbids `onMissing:"new_session_with_notice"` and defaults to `"require_decision"`; `resumeByRef:false` defaults to `"new_session_with_notice"`. |
 
 Connectors must declare protocol minor 2 before reporting these fields. A
 Connector whose manifest declares minor 2 is the sole authority for them: an
@@ -516,6 +517,16 @@ After an explicit user decision to start over, the gateway sends the next
 negotiated delivery with `newSession:true` and omits `sessionRef`. The host
 discards the superseded mapping, starts a new session and reports its reference.
 Replaying the same delivery must not reset the new mapping again.
+
+Connectors may also declare this behavior statically or at session start via
+optional `sessionRecovery: {resumeByRef, onMissing?}` in
+[manifest.schema.json](manifest.schema.json), runtime `capabilities`, or the
+NCP 2.0 `hello` frame ([NCP2.md](NCP2.md) sections 4.1 and 5.3). When
+`resumeByRef:false` with effective `onMissing:"new_session_with_notice"`, an
+unrecoverable prior session causes the gateway to open a fresh session with
+`newSession:true` (omitting `sessionRef`) and display a context-reset notice.
+Older Hubs that predate `sessionRecovery` reject unknown declaration fields, so
+include it in a manifest only when targeting compatible gateways.
 
 #### Native file-change activity detail
 
@@ -1286,6 +1297,10 @@ reason the owner can act on, next to the free-text `error`:
   allowance, and repeating the same input on the same model fails until it is
   restored. Generic rate limits, overload and HTTP 429 without a native quota
   signal are not `quota`.
+- `reason` is `session_missing`: the host confirmed that a referenced native
+  session (`sessionRef`) no longer exists (see "Reference dispatch" above and
+  [NCP2.md](NCP2.md) section 5.3). Retain the reference and wait for an
+  explicit owner decision rather than silently rebinding.
 - `resetsAt` is an RFC 3339 time when the runtime said the allowance returns,
   or null when it did not say. Convert relative native wording ("resets in
   3h59m46s") against the observation time.
