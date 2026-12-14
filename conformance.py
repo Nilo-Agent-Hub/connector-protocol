@@ -142,40 +142,116 @@ def executable_check(executable: Path, manifest: dict, timeout: float) -> bool:
 import http.client
 
 
+def _emit_ncp2_report(mode: str, target: str, results, as_json: bool) -> int:
+    passed = sum(1 for r in results if r.status == "PASS")
+    skipped = sum(1 for r in results if r.status == "SKIP")
+    failed = sum(1 for r in results if r.status == "FAIL")
+    total = len(results)
+    complete = failed == 0 and skipped == 0
+
+    if mode == "fixture":
+        note = "Offline fixture results exercise the built-in reference peers and do not verify an external implementation."
+    else:
+        note = "Live results reflect checks actually executed against the target peer; skipped scenarios were not verified."
+
+    if as_json:
+        report = {
+            "mode": mode,
+            "target": target,
+            "note": note,
+            "summary": {
+                "total": total,
+                "passed": passed,
+                "skipped": skipped,
+                "failed": failed,
+                "complete": complete,
+            },
+            "scenarios": [r.to_dict() for r in results],
+        }
+        print(json.dumps(report, indent=2))
+    else:
+        if mode == "fixture":
+            print("MODE: offline fixture (self-contained reference Hub/Core/Connector; not an external implementation)")
+        else:
+            print(f"MODE: live peer ({target})")
+        for r in results:
+            print(f"{r.status:4s} [{r.mode}] {r.id:02d} {r.slug}: {r.detail}")
+        if mode == "fixture":
+            print(f"SUMMARY [fixture]: {passed} passed, {skipped} skipped, {failed} failed (offline fixture only; external implementation not verified)")
+        else:
+            print(f"SUMMARY [live]: {passed} passed, {skipped} skipped, {failed} failed")
+
+    if failed > 0:
+        if not as_json:
+            print(f"FAIL [{mode}]: {failed} of {total} NCP 2 section 11 scenarios failed.", file=sys.stderr)
+        return 1
+    if skipped > 0:
+        if not as_json:
+            print(f"INCOMPLETE [{mode}]: {skipped} of {total} NCP 2 section 11 scenarios skipped; remaining peer checks were not exercised.", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", type=Path, help="run this trusted local executable against a temporary Hub fixture")
     parser.add_argument("--manifest", type=Path, help="the executable's public manifest")
-    parser.add_argument("--timeout", type=float, default=10, help="maximum seconds for the executable to answer the probe")
-    parser.add_argument("--ncp2", action="store_true", help="probe an isolated NCP 2 Hub")
-    parser.add_argument("--port", type=int, help="loopback port of the test Hub")
+    parser.add_argument("--timeout", type=float, default=10, help="maximum seconds for the executable or peer to answer")
+    parser.add_argument("--ncp2", action="store_true", help="run NCP 2.0 section 11 conformance checks")
+    parser.add_argument("--fixture", action="store_true", help="run offline NCP 2.0 section 11 checks against the built-in reference fixture")
+    parser.add_argument("--port", type=int, help="loopback port of an isolated live NCP 2.0 peer")
+    parser.add_argument("--scenario", action="append", help="filter NCP 2.0 scenarios by number (1-12) or name (repeatable or comma-separated)")
+    parser.add_argument("--idle-seconds", type=float, help="override idle window seconds for scenario 2 (default 0.35 for --fixture, 300 for live --port)")
+    parser.add_argument("--json", action="store_true", dest="as_json", help="emit machine-readable JSON output for --ncp2")
     args = parser.parse_args()
     if (args.executable is None) != (args.manifest is None):
         parser.error("--executable and --manifest must be supplied together")
     if not 1 <= args.timeout <= 120:
         parser.error("--timeout must be between 1 and 120 seconds")
+    if args.idle_seconds is not None and args.idle_seconds <= 0:
+        parser.error("--idle-seconds must be positive")
     if args.ncp2:
-        if args.executable or not args.port or not 1 <= args.port <= 65535:
-            parser.error("--ncp2 requires a loopback --port and no executable")
-        from ncp2_probe import probe
+        if args.executable:
+            parser.error("--ncp2 cannot be combined with --executable")
+        if args.fixture and args.port is not None:
+            parser.error("--fixture and --port are mutually exclusive")
+        if not args.fixture and (args.port is None or not 1 <= args.port <= 65535):
+            parser.error("--ncp2 requires either --fixture or a valid loopback --port (1-65535)")
+        from ncp2_fixture import parse_scenario_selection, run_fixture_conformance
         try:
-            tested_agent = probe(args.port, args.timeout)
-        except (OSError, ValueError, KeyError, TypeError, IndexError, http.client.HTTPException):
-            print("FAIL: NCP 2 handshake, takeover or permanent rejection probe.", file=sys.stderr)
+            selected = parse_scenario_selection(args.scenario)
+        except ValueError as error:
+            parser.error(str(error))
+        if args.fixture:
+            idle_s = args.idle_seconds if args.idle_seconds is not None else 0.35
+            results = run_fixture_conformance(selected=selected, idle_seconds=idle_s, timeout=args.timeout)
+            return _emit_ncp2_report("fixture", "offline-reference-fixture", results, args.as_json)
+        from ncp2_probe import run_live_conformance
+        try:
+            results = run_live_conformance(args.port, args.timeout, selected=selected, idle_seconds=args.idle_seconds)
+        except (OSError, ValueError, KeyError, TypeError, IndexError, http.client.HTTPException) as error:
+            if args.as_json:
+                print(json.dumps({
+                    "mode": "live",
+                    "target": f"127.0.0.1:{args.port}",
+                    "error": f"{type(error).__name__}: {error}",
+                    "summary": {"total": 0, "passed": 0, "skipped": 0, "failed": 1, "complete": False},
+                    "scenarios": [],
+                }, indent=2))
+            else:
+                print(f"FAIL [live]: {error}", file=sys.stderr)
             return 1
-        print("PASS: handshake, takeover and consecutive permanent rejections.")
-        if os.environ.get("NCP2_TEST_IDLE") == "1":
-            print("PASS: five minutes of idle stream comments and upstream keepalives.")
-        if os.environ.get("NCP2_TEST_CREDIT_AGENTS"):
-            print("PASS: round-robin offers and per-agent credit exhaustion.")
-        elif tested_agent:
-            print("PASS: receipt, start across rejection, settlement and duplicate retry.")
-            if os.environ.get("NCP2_TEST_LOST_RECEIPT") == "1":
-                print("PASS: expired offer retried with its original claim and data.")
-        print("INCOMPLETE: remaining section 11 scenarios are pending.", file=sys.stderr)
-        return 2
+        return _emit_ncp2_report("live", f"127.0.0.1:{args.port}", results, args.as_json)
     if args.port is not None:
         parser.error("--port requires --ncp2")
+    if args.fixture:
+        parser.error("--fixture requires --ncp2")
+    if args.scenario:
+        parser.error("--scenario requires --ncp2")
+    if args.idle_seconds is not None:
+        parser.error("--idle-seconds requires --ncp2")
+    if args.as_json:
+        parser.error("--json requires --ncp2")
     if args.executable is None:
         suite = unittest.defaultTestLoader.discover(str(Path(__file__).resolve().parent / "tests"), pattern="test_*.py")
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
