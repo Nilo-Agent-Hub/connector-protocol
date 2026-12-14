@@ -645,7 +645,7 @@
   "space.issues.v1": [
     {
       "name": "agent_hub_issues",
-      "description": "Collaborate on Space open issues from a space topic or an ordinary conversation (when you are a member of that space). Actions: list (filter by lifecycle, workStatus, assigneeAgentId, needsHuman, repo, limit), get (itemId), create (title, optional goal/workStatus/assigneeAgentId/operationId), update (itemId, optional workStatus/assigneeAgentId/expectedVersion), comment (itemId, body, optional mentions/operationId/causalRootId), link (itemId, relation, targetKind, repo, number, url, optional externalNodeId/primarySync), review (itemId, repo, pullNumber, headSha, verdict, optional authorAgentId/summary), resolve_review (itemId, reviewId), request_human (itemId, kind, prompt, optional reason/actionPayload/resumeAgentId), request_merge (itemId, repo, pullNumber, baseBranch, headSha, headTreeSha, changedFiles, verification, optional authorAgentId/closesIssuesOnMerge/triggersDeployOnMerge/operationId), record_pr_attribution (repo, pullNumber, headSha, optional authorAgentId). In a space-bound topic spaceId defaults to that space; in an ordinary conversation pass spaceId explicitly.",
+      "description": "Collaborate on Space open issues from a space topic or an ordinary conversation (when you are a member of that space). Actions: list (filter by lifecycle, workStatus, assigneeAgentId, needsHuman, repo, limit), get (itemId), create (title, optional goal/workStatus/assigneeAgentId/operationId), update (itemId, optional workStatus/assigneeAgentId/expectedVersion), comment (itemId, body, optional mentions/operationId/causalRootId), link (itemId, relation, targetKind, repo, number, url, optional externalNodeId/primarySync), review (itemId, repo, pullNumber, headSha, verdict, optional authorAgentId/summary), resolve_review (itemId, reviewId), request_human (itemId, kind, prompt, optional reason/actionPayload/resumeAgentId), request_merge (itemId, repo, pullNumber, baseBranch, headSha, headTreeSha, changedFiles, verification, optional authorAgentId/closesIssuesOnMerge/triggersDeployOnMerge/operationId), record_pr_attribution (repo, pullNumber, headSha, optional authorAgentId), close_issue (itemId, optional reason/operationId), reopen_issue (itemId, optional reason/operationId). In a space-bound topic spaceId defaults to that space; in an ordinary conversation pass spaceId explicitly.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -662,7 +662,9 @@
               "resolve_review",
               "request_human",
               "request_merge",
-              "record_pr_attribution"
+              "record_pr_attribution",
+              "close_issue",
+              "reopen_issue"
             ]
           },
           "spaceId": {
