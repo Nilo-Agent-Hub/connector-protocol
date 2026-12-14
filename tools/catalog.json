@@ -641,5 +641,83 @@
         "additionalProperties": false
       }
     }
+  ],
+  "space.issues.v1": [
+    {
+      "name": "agent_hub_issues",
+      "description": "Read and collaborate on open issues in a space from any authorized conversation. Supports listing, creating, inspecting, updating work status or assignee, commenting with explicit member mentions, linking external repository issues/PRs, recording commit-bound reviews, resolving critiques, requesting human decisions, and submitting managed merge requests.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "get",
+              "create",
+              "update",
+              "comment",
+              "link",
+              "review",
+              "resolve_review",
+              "request_human",
+              "merge_request"
+            ]
+          },
+          "spaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "itemId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "goal": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "workStatus": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "in_progress",
+              "in_review"
+            ]
+          },
+          "assigneeAgentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "clientRequestId": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    }
   ]
 }

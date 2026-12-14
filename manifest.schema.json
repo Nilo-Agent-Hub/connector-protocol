@@ -84,6 +84,7 @@
           "automation.wakeup",
           "space.items",
           "space.context",
+          "space.issues.v1",
           "turn.artifacts",
           "conversation.read"
         ]
