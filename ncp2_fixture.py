@@ -3065,7 +3065,11 @@ def _run_scenario_11_local_transport(idle_seconds: float, timeout: float) -> Sce
                 "work.receipt",
                 {"workId": w1_payload["workId"], "claimKey": w1_payload["claimKey"], "digest": w1_payload["digest"], "outcome": "received"},
             )
-            assert item1["workId"] in core.hub_receipts_sent
+            # Core acknowledges locally first and forwards the receipt afterwards (§10).
+            forward_deadline = time.monotonic() + timeout
+            while item1["workId"] not in core.hub_receipts_sent and time.monotonic() < forward_deadline:
+                time.sleep(0.005)
+            assert item1["workId"] in core.hub_receipts_sent, "Core never forwarded work.receipt to Hub"
             assert store.ledger[w1_payload["claimKey"]]["state"] == "received"
 
             upstream_calls_1 = 0
