@@ -1,0 +1,1600 @@
+{
+  "schemaVersion": 1,
+  "specSection": "Reference dispatch",
+  "errorCodes": {
+    "sessionMissing": "session_missing"
+  },
+  "gatewayNegotiation": [
+    {
+      "id": "legacy_host_on_legacy_gateway",
+      "description": "Legacy native host against a gateway offering neither extension retains legacy behavior.",
+      "capabilities": {
+        "supportsDispatchByRef": false,
+        "supportsNativeBindingTakeover": false
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {},
+      "expectError": false,
+      "expectedResponse": {},
+      "expectedState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      }
+    },
+    {
+      "id": "legacy_host_on_dispatch_only_gateway",
+      "description": "Legacy registration on a dispatch-only gateway advertises only offersDispatchByRef.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": false
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {},
+      "expectError": false,
+      "expectedResponse": {
+        "offersDispatchByRef": true
+      },
+      "expectedState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": false
+      }
+    },
+    {
+      "id": "legacy_host_on_takeover_capable_gateway",
+      "description": "Round-1 legacy registration on a takeover-capable gateway advertises both offers without enabling either flag.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {},
+      "expectError": false,
+      "expectedResponse": {
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "expectedState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      }
+    },
+    {
+      "id": "ref_only_host_with_resume_on_dispatch_only_gateway",
+      "description": "Reference-only host with resumeByRef:true enables reference dispatch without takeover.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": false
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true
+      },
+      "expectError": false,
+      "expectedResponse": {
+        "offersDispatchByRef": true,
+        "dispatchByRef": true
+      },
+      "expectedState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": false
+      }
+    },
+    {
+      "id": "ref_only_host_without_resume_on_dispatch_only_gateway",
+      "description": "Reference-only host with resumeByRef:false enables reference dispatch without native resume or takeover.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": false
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": false
+      },
+      "expectError": false,
+      "expectedResponse": {
+        "offersDispatchByRef": true,
+        "dispatchByRef": true
+      },
+      "expectedState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": true,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": false
+      }
+    },
+    {
+      "id": "ref_only_host_explicit_takeover_false_on_takeover_gateway",
+      "description": "Reference-only host sending takeOverNativeBindings:false keeps existing native-binding behavior even on a takeover-capable gateway.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true,
+        "takeOverNativeBindings": false
+      },
+      "expectError": false,
+      "expectedResponse": {
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true,
+        "dispatchByRef": true
+      },
+      "expectedState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      }
+    },
+    {
+      "id": "ref_only_host_on_legacy_gateway",
+      "description": "Reference-only request against a gateway without dispatchByRef support leaves reference dispatch inactive.",
+      "capabilities": {
+        "supportsDispatchByRef": false,
+        "supportsNativeBindingTakeover": false
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true
+      },
+      "expectError": false,
+      "expectedResponse": {},
+      "expectedState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      }
+    },
+    {
+      "id": "takeover_host_acknowledged_when_both_offered",
+      "description": "Host sending dispatchByRef:true, resumeByRef:true, and takeOverNativeBindings:true receives both acknowledgements and enables durable takeover.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectError": false,
+      "expectedResponse": {
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true,
+        "dispatchByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectedState": {
+        "durableTakeover": true,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": true,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      }
+    },
+    {
+      "id": "takeover_host_declined_when_only_dispatch_offered",
+      "description": "Gateway offering only offersDispatchByRef does not activate takeover or enable partial dispatch on a takeover request.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": false
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectError": false,
+      "expectedResponse": {
+        "offersDispatchByRef": true
+      },
+      "expectedState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": false
+      }
+    },
+    {
+      "id": "takeover_host_declined_when_no_extensions_offered",
+      "description": "Gateway offering neither extension declines takeover and keeps legacy behavior.",
+      "capabilities": {
+        "supportsDispatchByRef": false,
+        "supportsNativeBindingTakeover": false
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectError": false,
+      "expectedResponse": {},
+      "expectedState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      }
+    },
+    {
+      "id": "durable_takeover_not_reclassified_by_later_legacy_registration",
+      "description": "A later registration without optional fields preserves durable takeover without making reference dispatch live.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": true,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {},
+      "expectError": false,
+      "expectedResponse": {
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "expectedState": {
+        "durableTakeover": true,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      }
+    },
+    {
+      "id": "durable_takeover_restores_live_dispatch_without_repeating_takeover_flag",
+      "description": "After standby or reconnect, re-negotiating dispatchByRef restores live ordinary output while preserving durable takeover.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": true,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true
+      },
+      "expectError": false,
+      "expectedResponse": {
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true,
+        "dispatchByRef": true
+      },
+      "expectedState": {
+        "durableTakeover": true,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": true,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      }
+    },
+    {
+      "id": "durable_takeover_idempotent_on_reregistration",
+      "description": "Re-sending takeOverNativeBindings:true after durable takeover is acknowledged idempotently without re-migration.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": true,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectError": false,
+      "expectedResponse": {
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true,
+        "dispatchByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectedState": {
+        "durableTakeover": true,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": true,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      }
+    },
+    {
+      "id": "invalid_takeover_missing_both_reference_flags",
+      "description": "Requesting takeOverNativeBindings:true without dispatchByRef and resumeByRef is rejected.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "takeOverNativeBindings": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "invalid_takeover_missing_resume_by_ref",
+      "description": "Requesting takeOverNativeBindings:true with dispatchByRef:true but omitted resumeByRef is rejected.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "dispatchByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "invalid_takeover_with_resume_by_ref_false",
+      "description": "Requesting takeOverNativeBindings:true with resumeByRef:false is rejected.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": false,
+        "takeOverNativeBindings": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "invalid_takeover_missing_dispatch_by_ref",
+      "description": "Requesting takeOverNativeBindings:true with resumeByRef:true but omitted dispatchByRef is rejected.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "resumeByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "invalid_takeover_with_dispatch_by_ref_false",
+      "description": "Requesting takeOverNativeBindings:true with dispatchByRef:false is rejected.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "dispatchByRef": false,
+        "resumeByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "invalid_resume_by_ref_without_dispatch_by_ref",
+      "description": "Requesting resumeByRef:true without dispatchByRef:true is rejected.",
+      "capabilities": {
+        "supportsDispatchByRef": true,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "resumeByRef": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "invalid_gateway_capabilities_takeover_without_dispatch",
+      "description": "Gateway configuration enabling takeover without dispatchByRef is rejected.",
+      "capabilities": {
+        "supportsDispatchByRef": false,
+        "supportsNativeBindingTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {},
+      "expectError": true
+    }
+  ],
+  "hostHandshake": [
+    {
+      "id": "takeover_two_step_handshake_succeeds",
+      "description": "Host requiring takeover sends legacy round 1, waits for both offers, sends all three flags on round 2, and switches to ordinary output only after both acknowledgements.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": true
+      },
+      "initialState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "steps": [
+        {
+          "action": "applyResponse",
+          "request": {},
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          },
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        },
+        {
+          "action": "nextRequest",
+          "expectedShouldSend": true,
+          "expectedRequest": {
+            "dispatchByRef": true,
+            "resumeByRef": true,
+            "takeOverNativeBindings": true
+          }
+        },
+        {
+          "action": "applyResponse",
+          "request": {
+            "dispatchByRef": true,
+            "resumeByRef": true,
+            "takeOverNativeBindings": true
+          },
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true,
+            "dispatchByRef": true,
+            "takeOverNativeBindings": true
+          },
+          "expectedState": {
+            "durableTakeover": true,
+            "referenceDispatchActive": true,
+            "resumeByRef": true,
+            "ordinaryOutput": true,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        },
+        {
+          "action": "nextRequest",
+          "expectedShouldSend": false,
+          "expectedRequest": {}
+        }
+      ]
+    },
+    {
+      "id": "takeover_host_stays_legacy_when_only_dispatch_offered",
+      "description": "Host requiring takeover does not send optional flags when gateway advertises only offersDispatchByRef:true.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": true
+      },
+      "initialState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "steps": [
+        {
+          "action": "applyResponse",
+          "request": {},
+          "response": {
+            "offersDispatchByRef": true
+          },
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": false
+          }
+        },
+        {
+          "action": "nextRequest",
+          "expectedShouldSend": false,
+          "expectedRequest": {}
+        }
+      ]
+    },
+    {
+      "id": "takeover_host_stays_legacy_when_no_offers",
+      "description": "Host requiring takeover keeps legacy registration shape against a gateway with no offers.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": true
+      },
+      "initialState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "steps": [
+        {
+          "action": "applyResponse",
+          "request": {},
+          "response": {},
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": false,
+            "offersNativeBindingTakeover": false
+          }
+        },
+        {
+          "action": "nextRequest",
+          "expectedShouldSend": false,
+          "expectedRequest": {}
+        }
+      ]
+    },
+    {
+      "id": "takeover_host_waits_for_both_offers_not_takeover_offer_alone",
+      "description": "Host requiring takeover does not send takeover flags if offersNativeBindingTakeover:true arrives without offersDispatchByRef:true.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": true
+      },
+      "initialState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "steps": [
+        {
+          "action": "applyResponse",
+          "request": {},
+          "response": {
+            "offersNativeBindingTakeover": true
+          },
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": false,
+            "offersNativeBindingTakeover": false
+          }
+        },
+        {
+          "action": "nextRequest",
+          "expectedShouldSend": false,
+          "expectedRequest": {}
+        }
+      ]
+    },
+    {
+      "id": "takeover_host_does_not_enable_ordinary_output_without_takeover_ack",
+      "description": "If round-2 response acknowledges only dispatchByRef:true without takeOverNativeBindings:true, host does not mark takeover acknowledged or switch to ordinary output.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": true
+      },
+      "initialState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "steps": [
+        {
+          "action": "applyResponse",
+          "request": {
+            "dispatchByRef": true,
+            "resumeByRef": true,
+            "takeOverNativeBindings": true
+          },
+          "response": {
+            "offersDispatchByRef": true,
+            "dispatchByRef": true
+          },
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": true,
+            "resumeByRef": true,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "takeover_survives_standby_disconnect_reconnect_and_preserves_session_ref_and_history",
+      "description": "Acknowledged takeover survives standby/disconnect and reconnect without full re-migration, and converted sessions preserve their sessionRef and history.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": true
+      },
+      "initialState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "steps": [
+        {
+          "action": "applyResponse",
+          "request": {},
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          },
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        },
+        {
+          "action": "applyResponse",
+          "request": {
+            "dispatchByRef": true,
+            "resumeByRef": true,
+            "takeOverNativeBindings": true
+          },
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true,
+            "dispatchByRef": true,
+            "takeOverNativeBindings": true
+          },
+          "expectedState": {
+            "durableTakeover": true,
+            "referenceDispatchActive": true,
+            "resumeByRef": true,
+            "ordinaryOutput": true,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        },
+        {
+          "action": "resolveDelivery",
+          "binding": {
+            "bindingId": "bind-101",
+            "topicId": "topic-101",
+            "sessionRef": "native-sess-101",
+            "status": "active",
+            "historyCount": 18
+          },
+          "startNewSession": false,
+          "expectError": false,
+          "expectedDelivery": {
+            "useReferenceDispatch": true,
+            "sessionRef": "native-sess-101",
+            "newSession": false,
+            "markedStale": true
+          },
+          "expectedBinding": {
+            "bindingId": "bind-101",
+            "topicId": "topic-101",
+            "sessionRef": "native-sess-101",
+            "status": "stale",
+            "historyCount": 18
+          }
+        },
+        {
+          "action": "disconnect",
+          "expectedState": {
+            "durableTakeover": true,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": false,
+            "offersNativeBindingTakeover": false
+          }
+        },
+        {
+          "action": "resolveDelivery",
+          "binding": {
+            "bindingId": "bind-101",
+            "topicId": "topic-101",
+            "sessionRef": "native-sess-101",
+            "status": "stale",
+            "historyCount": 18
+          },
+          "startNewSession": false,
+          "expectError": true
+        },
+        {
+          "action": "applyResponse",
+          "request": {},
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          },
+          "expectedState": {
+            "durableTakeover": true,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        },
+        {
+          "action": "nextRequest",
+          "expectedShouldSend": true,
+          "expectedRequest": {
+            "dispatchByRef": true,
+            "resumeByRef": true,
+            "takeOverNativeBindings": true
+          }
+        },
+        {
+          "action": "applyResponse",
+          "request": {
+            "dispatchByRef": true,
+            "resumeByRef": true,
+            "takeOverNativeBindings": true
+          },
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true,
+            "dispatchByRef": true,
+            "takeOverNativeBindings": true
+          },
+          "expectedState": {
+            "durableTakeover": true,
+            "referenceDispatchActive": true,
+            "resumeByRef": true,
+            "ordinaryOutput": true,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        },
+        {
+          "action": "resolveDelivery",
+          "binding": {
+            "bindingId": "bind-101",
+            "topicId": "topic-101",
+            "sessionRef": "native-sess-101",
+            "status": "stale",
+            "historyCount": 18
+          },
+          "startNewSession": false,
+          "expectError": false,
+          "expectedDelivery": {
+            "useReferenceDispatch": true,
+            "sessionRef": "native-sess-101",
+            "newSession": false,
+            "markedStale": false
+          },
+          "expectedBinding": {
+            "bindingId": "bind-101",
+            "topicId": "topic-101",
+            "sessionRef": "native-sess-101",
+            "status": "stale",
+            "historyCount": 18
+          }
+        }
+      ]
+    },
+    {
+      "id": "durable_takeover_reconnect_when_only_dispatch_offered_restores_live_instance",
+      "description": "A host with durable takeover reconnecting to a gateway advertising only offersDispatchByRef restores live reference dispatch without reclassifying topics.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": true
+      },
+      "initialState": {
+        "durableTakeover": true,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "steps": [
+        {
+          "action": "applyResponse",
+          "request": {},
+          "response": {
+            "offersDispatchByRef": true
+          },
+          "expectedState": {
+            "durableTakeover": true,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": false
+          }
+        },
+        {
+          "action": "nextRequest",
+          "expectedShouldSend": true,
+          "expectedRequest": {
+            "dispatchByRef": true,
+            "resumeByRef": true
+          }
+        },
+        {
+          "action": "applyResponse",
+          "request": {
+            "dispatchByRef": true,
+            "resumeByRef": true
+          },
+          "response": {
+            "offersDispatchByRef": true,
+            "dispatchByRef": true
+          },
+          "expectedState": {
+            "durableTakeover": true,
+            "referenceDispatchActive": true,
+            "resumeByRef": true,
+            "ordinaryOutput": true,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ref_only_host_with_resume_retains_native_binding_behavior",
+      "description": "Reference-only host negotiates dispatchByRef:true and resumeByRef:true without requesting takeover, leaving active native bindings untouched.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": false
+      },
+      "initialState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "steps": [
+        {
+          "action": "applyResponse",
+          "request": {},
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          },
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        },
+        {
+          "action": "nextRequest",
+          "expectedShouldSend": true,
+          "expectedRequest": {
+            "dispatchByRef": true,
+            "resumeByRef": true
+          }
+        },
+        {
+          "action": "applyResponse",
+          "request": {
+            "dispatchByRef": true,
+            "resumeByRef": true
+          },
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true,
+            "dispatchByRef": true
+          },
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": true,
+            "resumeByRef": true,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        },
+        {
+          "action": "resolveDelivery",
+          "binding": {
+            "bindingId": "bind-ref-1",
+            "topicId": "topic-ref-1",
+            "sessionRef": "native-ref-1",
+            "status": "active",
+            "historyCount": 5
+          },
+          "startNewSession": false,
+          "expectError": false,
+          "expectedDelivery": {
+            "useReferenceDispatch": false,
+            "sessionRef": "",
+            "newSession": false,
+            "markedStale": false
+          },
+          "expectedBinding": {
+            "bindingId": "bind-ref-1",
+            "topicId": "topic-ref-1",
+            "sessionRef": "native-ref-1",
+            "status": "active",
+            "historyCount": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "ref_only_host_without_resume_sends_explicit_resume_false",
+      "description": "Reference-only host without native resume negotiates dispatchByRef:true and resumeByRef:false.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": false,
+        "requiresTakeover": false
+      },
+      "initialState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "steps": [
+        {
+          "action": "applyResponse",
+          "request": {},
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          },
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        },
+        {
+          "action": "nextRequest",
+          "expectedShouldSend": true,
+          "expectedRequest": {
+            "dispatchByRef": true,
+            "resumeByRef": false
+          }
+        },
+        {
+          "action": "applyResponse",
+          "request": {
+            "dispatchByRef": true,
+            "resumeByRef": false
+          },
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true,
+            "dispatchByRef": true
+          },
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": true,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "legacy_native_host_never_requests_extensions",
+      "description": "Legacy native host ignores reference-dispatch and takeover offers and retains legacy registration.",
+      "host": {
+        "wantsDispatchByRef": false,
+        "supportsResumeByRef": false,
+        "requiresTakeover": false
+      },
+      "initialState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "steps": [
+        {
+          "action": "applyResponse",
+          "request": {},
+          "response": {
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          },
+          "expectedState": {
+            "durableTakeover": false,
+            "referenceDispatchActive": false,
+            "resumeByRef": false,
+            "ordinaryOutput": false,
+            "offersDispatchByRef": true,
+            "offersNativeBindingTakeover": true
+          }
+        },
+        {
+          "action": "nextRequest",
+          "expectedShouldSend": false,
+          "expectedRequest": {}
+        }
+      ]
+    }
+  ],
+  "invalidHostResponses": [
+    {
+      "id": "takeover_ack_without_dispatch_by_ref",
+      "description": "Host must reject a gateway response returning takeOverNativeBindings:true when dispatchByRef is false.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "response": {
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true,
+        "dispatchByRef": false,
+        "takeOverNativeBindings": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "bare_takeover_ack_without_dispatch_by_ref",
+      "description": "Host must reject a bare {takeOverNativeBindings:true} response without dispatchByRef:true.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "response": {
+        "takeOverNativeBindings": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "unsolicited_dispatch_ack_on_legacy_round1",
+      "description": "Host must reject dispatchByRef:true acknowledged on a legacy registration request.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {},
+      "response": {
+        "offersDispatchByRef": true,
+        "dispatchByRef": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "unsolicited_takeover_ack_on_ref_only_host",
+      "description": "Reference-only host must reject unsolicited takeOverNativeBindings:true when it sent takeOverNativeBindings:false.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": true,
+        "requiresTakeover": false
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {
+        "dispatchByRef": true,
+        "resumeByRef": true,
+        "takeOverNativeBindings": false
+      },
+      "response": {
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true,
+        "dispatchByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "unsolicited_takeover_ack_on_legacy_host",
+      "description": "Legacy host must reject unsolicited dispatchByRef and takeOverNativeBindings acknowledgements.",
+      "host": {
+        "wantsDispatchByRef": false,
+        "supportsResumeByRef": false,
+        "requiresTakeover": false
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "request": {},
+      "response": {
+        "dispatchByRef": true,
+        "takeOverNativeBindings": true
+      },
+      "expectError": true
+    },
+    {
+      "id": "invalid_host_config_takeover_without_resume_by_ref",
+      "description": "Host options requiring takeover without resumeByRef support are rejected.",
+      "host": {
+        "wantsDispatchByRef": true,
+        "supportsResumeByRef": false,
+        "requiresTakeover": true
+      },
+      "priorState": {
+        "durableTakeover": false,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "request": {},
+      "response": {},
+      "expectError": true
+    }
+  ],
+  "deliveryConversion": [
+    {
+      "id": "first_dispatch_marks_active_binding_stale_atomically",
+      "description": "On first dispatch of an eligible binding under active durable takeover, gateway supplies its opaque sessionRef and marks the binding stale atomically while preserving history.",
+      "state": {
+        "durableTakeover": true,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": true,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "binding": {
+        "bindingId": "bind-1",
+        "topicId": "topic-1",
+        "sessionRef": "native-sess-1",
+        "status": "active",
+        "historyCount": 14
+      },
+      "startNewSession": false,
+      "expectError": false,
+      "expectedDelivery": {
+        "useReferenceDispatch": true,
+        "sessionRef": "native-sess-1",
+        "newSession": false,
+        "markedStale": true
+      },
+      "expectedBinding": {
+        "bindingId": "bind-1",
+        "topicId": "topic-1",
+        "sessionRef": "native-sess-1",
+        "status": "stale",
+        "historyCount": 14
+      }
+    },
+    {
+      "id": "subsequent_dispatch_on_stale_binding_keeps_inactive_ref_and_history",
+      "description": "Converted bindings remain inactive (stale) across subsequent dispatches and retain their sessionRef and history.",
+      "state": {
+        "durableTakeover": true,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": true,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "binding": {
+        "bindingId": "bind-1",
+        "topicId": "topic-1",
+        "sessionRef": "native-sess-1",
+        "status": "stale",
+        "historyCount": 14
+      },
+      "startNewSession": false,
+      "expectError": false,
+      "expectedDelivery": {
+        "useReferenceDispatch": true,
+        "sessionRef": "native-sess-1",
+        "newSession": false,
+        "markedStale": false
+      },
+      "expectedBinding": {
+        "bindingId": "bind-1",
+        "topicId": "topic-1",
+        "sessionRef": "native-sess-1",
+        "status": "stale",
+        "historyCount": 14
+      }
+    },
+    {
+      "id": "revoked_binding_is_preserved_and_rejected",
+      "description": "Revoked bindings cannot be dispatched or converted; they stay revoked with existing history preserved.",
+      "state": {
+        "durableTakeover": true,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": true,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "binding": {
+        "bindingId": "bind-revoked",
+        "topicId": "topic-revoked",
+        "sessionRef": "native-sess-revoked",
+        "status": "revoked",
+        "historyCount": 9
+      },
+      "startNewSession": false,
+      "expectError": true
+    },
+    {
+      "id": "delivery_requires_live_negotiated_reference_dispatch_instance",
+      "description": "Even when takeover is durable, deliveries fail until a live reference-dispatch instance is negotiated.",
+      "state": {
+        "durableTakeover": true,
+        "referenceDispatchActive": false,
+        "resumeByRef": false,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": false,
+        "offersNativeBindingTakeover": false
+      },
+      "binding": {
+        "bindingId": "bind-1",
+        "topicId": "topic-1",
+        "sessionRef": "native-sess-1",
+        "status": "active",
+        "historyCount": 14
+      },
+      "startNewSession": false,
+      "expectError": true
+    },
+    {
+      "id": "ref_only_host_keeps_active_native_binding_unconverted",
+      "description": "A host that only negotiates reference dispatch does not mark active native bindings stale.",
+      "state": {
+        "durableTakeover": false,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": false,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "binding": {
+        "bindingId": "bind-2",
+        "topicId": "topic-2",
+        "sessionRef": "native-sess-2",
+        "status": "active",
+        "historyCount": 7
+      },
+      "startNewSession": false,
+      "expectError": false,
+      "expectedDelivery": {
+        "useReferenceDispatch": false,
+        "sessionRef": "",
+        "newSession": false,
+        "markedStale": false
+      },
+      "expectedBinding": {
+        "bindingId": "bind-2",
+        "topicId": "topic-2",
+        "sessionRef": "native-sess-2",
+        "status": "active",
+        "historyCount": 7
+      }
+    },
+    {
+      "id": "start_new_session_sends_new_session_omits_ref_and_marks_active_stale",
+      "description": "Explicit user decision to start over sends newSession:true, omits sessionRef, marks an active binding stale, and preserves history.",
+      "state": {
+        "durableTakeover": true,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": true,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "binding": {
+        "bindingId": "bind-3",
+        "topicId": "topic-3",
+        "sessionRef": "native-sess-3",
+        "status": "active",
+        "historyCount": 11
+      },
+      "startNewSession": true,
+      "expectError": false,
+      "expectedDelivery": {
+        "useReferenceDispatch": true,
+        "sessionRef": "",
+        "newSession": true,
+        "markedStale": true
+      },
+      "expectedBinding": {
+        "bindingId": "bind-3",
+        "topicId": "topic-3",
+        "sessionRef": "native-sess-3",
+        "status": "stale",
+        "historyCount": 11
+      }
+    },
+    {
+      "id": "active_binding_without_session_ref_rejected",
+      "description": "First takeover dispatch of an eligible binding requires an opaque sessionRef unless starting a new session.",
+      "state": {
+        "durableTakeover": true,
+        "referenceDispatchActive": true,
+        "resumeByRef": true,
+        "ordinaryOutput": true,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "binding": {
+        "bindingId": "bind-4",
+        "topicId": "topic-4",
+        "sessionRef": "",
+        "status": "active",
+        "historyCount": 3
+      },
+      "startNewSession": false,
+      "expectError": true
+    },
+    {
+      "id": "active_binding_conversion_requires_resume_by_ref",
+      "description": "Converting an eligible active binding by supplying its sessionRef requires live resumeByRef support.",
+      "state": {
+        "durableTakeover": true,
+        "referenceDispatchActive": true,
+        "resumeByRef": false,
+        "ordinaryOutput": true,
+        "offersDispatchByRef": true,
+        "offersNativeBindingTakeover": true
+      },
+      "binding": {
+        "bindingId": "bind-5",
+        "topicId": "topic-5",
+        "sessionRef": "native-sess-5",
+        "status": "active",
+        "historyCount": 4
+      },
+      "startNewSession": false,
+      "expectError": true
+    }
+  ]
+}
