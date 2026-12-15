@@ -9,7 +9,7 @@ export interface TurnRuntime {
 }
 /** Classified reason of a failed turn; unknown reasons read as unclassified. */
 export interface SessionFailure {
-  reason: 'quota' | (string & {});
+  reason: 'quota' | 'session_missing' | (string & {});
   /** RFC 3339; null when the runtime did not say. */
   resetsAt?: string | null;
   /** Short display label of the allowance, at most 60 characters. */

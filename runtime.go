@@ -28,8 +28,8 @@ var settingKey = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
 
 var runtimeCommand = regexp.MustCompile(`^/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
-// GenericRuntimeCapabilityExtensionKeys are the provider-independent NCP 1.2 capability fields.
-var GenericRuntimeCapabilityExtensionKeys = []string{"maxInputLength", "modelScopes", "commands", "boundSessionSettings", "nextTurnSettings", "nextTurnModel", "reviewUncommitted", "liveTurnSettings"}
+// GenericRuntimeCapabilityExtensionKeys are the provider-independent NCP 1.2+ capability fields.
+var GenericRuntimeCapabilityExtensionKeys = []string{"maxInputLength", "modelScopes", "commands", "boundSessionSettings", "nextTurnSettings", "nextTurnModel", "reviewUncommitted", "liveTurnSettings", "sessionRecovery"}
 
 // ValidateGenericRuntimeCapabilityExtensions checks provider-independent NCP 1.2
 // capability extensions. The enclosing wire boundary validates all other keys.
@@ -105,6 +105,15 @@ func ValidateGenericRuntimeCapabilityExtensions(capabilities map[string]any) err
 		enabled, ok := value.(bool)
 		if !ok || enabled && capabilities["switchModel"] != true {
 			return fmt.Errorf("invalid nextTurnModel")
+		}
+	}
+	if value, ok := capabilities["sessionRecovery"]; ok {
+		raw, ok := value.(map[string]any)
+		if !ok {
+			return fmt.Errorf("invalid sessionRecovery")
+		}
+		if err := ValidateSessionRecovery(raw); err != nil {
+			return err
 		}
 	}
 	if value, ok := capabilities["commands"]; ok {

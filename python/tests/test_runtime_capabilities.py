@@ -4,7 +4,13 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ncp import validate_generic_runtime_capabilities, validate_runtime_capabilities
+from ncp import (
+    effective_session_missing_policy,
+    is_ncp2_retired_mirror_op,
+    validate_generic_runtime_capabilities,
+    validate_runtime_capabilities,
+    validate_session_recovery,
+)
 
 
 class RuntimeCapabilityBoundaryTests(unittest.TestCase):
@@ -26,3 +32,17 @@ class RuntimeCapabilityBoundaryTests(unittest.TestCase):
         for native in ["org.example.independent-agent", "", None, True, {"mode": "custom"}]:
             with self.subTest(native=native), self.assertRaisesRegex(ValueError, "nativeSettings"):
                 validate_runtime_capabilities({"nativeSettings": native})
+
+    def test_session_recovery_and_retired_ops_follow_shared_vectors(self):
+        vectors = json.loads((Path(__file__).resolve().parents[2] / "tests/vectors/ncp2-pointer-contract.json").read_text())
+        for entry in vectors["validSessionRecovery"]:
+            with self.subTest(entry=entry):
+                validate_session_recovery(entry["value"])
+                self.assertEqual(effective_session_missing_policy(entry["value"]), entry["effectiveOnMissing"])
+        for value in vectors["invalidSessionRecovery"]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_session_recovery(value)
+        for op in vectors["retiredMirrorOps"]:
+            self.assertTrue(is_ncp2_retired_mirror_op(op))
+        for op in vectors["activeOps"]:
+            self.assertFalse(is_ncp2_retired_mirror_op(op))

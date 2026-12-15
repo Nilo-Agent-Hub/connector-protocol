@@ -70,6 +70,17 @@ def manifest_from(path):
         raise ValueError("NCP 1.1–1.4 manifest required")
     if not {"channel.receive", "channel.send"}.issubset(value.get("capabilities", [])):
         raise ValueError("NCP channel capabilities required")
+    if "sessionRecovery" in value:
+        recovery = value["sessionRecovery"]
+        if (not isinstance(recovery, dict) or not set(recovery) <= {"resumeByRef", "onMissing"}
+                or "resumeByRef" not in recovery or not isinstance(recovery["resumeByRef"], bool)):
+            raise ValueError("Invalid NCP sessionRecovery declaration")
+        if "onMissing" in recovery:
+            on_missing = recovery["onMissing"]
+            if not isinstance(on_missing, str) or on_missing not in ("require_decision", "new_session_with_notice"):
+                raise ValueError("Invalid NCP sessionRecovery declaration")
+            if recovery["resumeByRef"] is True and on_missing == "new_session_with_notice":
+                raise ValueError("Invalid NCP sessionRecovery declaration")
     return value
 
 

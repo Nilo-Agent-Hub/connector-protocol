@@ -22,6 +22,7 @@ class TurnRuntimeTest(unittest.TestCase):
 class SessionFailureTest(unittest.TestCase):
     def test_wire_shape(self):
         for value in [None, {"reason": "quota"}, {"reason": "quota", "resetsAt": "2026-11-28T10:40:00Z", "scope": "5 小时额度"},
+                      {"reason": "session_missing"}, {"reason": "session_missing", "resetsAt": None, "scope": None},
                       {"reason": "future", "resetsAt": None, "scope": None}]:
             validate_session_failure(value)
         for value in [{}, {"reason": ""}, {"reason": "quota", "extra": 1}, {"reason": "quota", "resetsAt": "soon"},

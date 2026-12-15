@@ -1,4 +1,31 @@
 // SPDX-License-Identifier: MIT
+/** Permanent work failure/rejection code when a host confirms a referenced native session no longer exists. */
+export const WORK_ERROR_SESSION_MISSING = 'session_missing' as const;
+export type WorkErrorCode = 'unsupported_kind' | 'agent_unavailable' | 'digest_mismatch' | 'cancelled' | typeof WORK_ERROR_SESSION_MISSING | (string & {});
+
+/** Fallback policy when a topic's referenced native session cannot be recovered. */
+export type SessionMissingPolicy = 'require_decision' | 'new_session_with_notice';
+export const sessionMissingPolicies: readonly SessionMissingPolicy[] = ['require_decision', 'new_session_with_notice'];
+
+/** NCP 1.x mirror-sync write operations deprecated and removed from the NCP 2.0 minimal pointer contract. */
+export const NCP2_RETIRED_MIRROR_OPS = ['coding.session.upsert', 'catalog.upsert', 'native.ingest'] as const;
+export type Ncp2RetiredMirrorOp = typeof NCP2_RETIRED_MIRROR_OPS[number];
+
+/** Behavioral declaration of how an agent handles reference-dispatched session recovery. Grants no Hub capability. */
+export type SessionRecoveryCapability =
+  | {
+      /** True when the host/agent can resume an existing native session by opaque sessionRef. */
+      resumeByRef: true;
+      /** Policy when the native session is confirmed missing; defaults to 'require_decision' (never silent rebinding). */
+      onMissing?: 'require_decision';
+    }
+  | {
+      /** False when reference-based native resume is unavailable on this host/agent. */
+      resumeByRef: false;
+      /** Policy when the prior session cannot be recovered; defaults to 'new_session_with_notice'. */
+      onMissing?: SessionMissingPolicy;
+    };
+
 /** Public NCP manifest; the server validates the versioned JSON Schema contract. */
 export interface ConnectorManifest {
   schemaVersion: 1;
@@ -7,6 +34,70 @@ export interface ConnectorManifest {
   version: string;
   protocol: { major: number; minor: number };
   capabilities: string[];
+  sessionRecovery?: SessionRecoveryCapability;
+}
+
+/** NCP 2.0 minimal pointer-contract agent entry in `hello` / `agent.attach`. */
+export interface Ncp2HelloAgent {
+  agentId: string;
+  instanceId: string;
+  declaration: ConnectorManifest;
+  ready: boolean;
+  sessionRecovery?: SessionRecoveryCapability;
+  config?: Record<string, number>;
+  credits?: Record<string, number>;
+  unsettled?: Array<{ workId: string; claimKey: string; state: 'received' | 'running' | 'done'; outcome?: 'completed' | 'failed' | 'unknown' }>;
+}
+
+/** Reference-dispatch pointer fields carried on NCP 2.0 `work.offer` `data`. */
+export type Ncp2WorkPointerData =
+  | { sessionRef?: string; newSession?: never }
+  | { newSession: true; sessionRef?: never };
+
+/** NCP 2.0 `work.receipt` payload. */
+export interface Ncp2WorkReceiptPayload {
+  workId: string;
+  claimKey: string;
+  digest: string;
+  outcome: 'received' | 'rejected';
+  code?: WorkErrorCode;
+}
+
+/** NCP 2.0 `work.settle` payload. */
+export interface Ncp2WorkSettlePayload {
+  workId: string;
+  claimKey: string;
+  outcome: 'completed' | 'failed' | 'unknown';
+  reason?: WorkErrorCode;
+  resultDigest?: string;
+  result?: Record<string, unknown> & { sessionRef?: string };
+}
+
+/** Validates a decoded sessionRecovery object; returns null when valid or the offending field name. */
+export function sessionRecoveryError(value: unknown): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'sessionRecovery';
+  const obj = value as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (key !== 'resumeByRef' && key !== 'onMissing') return 'sessionRecovery';
+  }
+  if (typeof obj.resumeByRef !== 'boolean') return 'sessionRecovery';
+  if ('onMissing' in obj) {
+    if (obj.onMissing !== 'require_decision' && obj.onMissing !== 'new_session_with_notice') return 'sessionRecovery';
+    if (obj.resumeByRef === true && obj.onMissing === 'new_session_with_notice') return 'sessionRecovery';
+  }
+  return null;
+}
+
+/** Returns the effective missing-session policy after validating sessionRecovery. */
+export function effectiveSessionMissingPolicy(recovery: SessionRecoveryCapability): SessionMissingPolicy {
+  const err = sessionRecoveryError(recovery);
+  if (err) throw new Error(`Invalid ${err}`);
+  return recovery.onMissing ?? (recovery.resumeByRef ? 'require_decision' : 'new_session_with_notice');
+}
+
+/** True when op is an NCP 1.x mirror-sync write operation retired from NCP 2.0. */
+export function isNcp2RetiredMirrorOp(op: string): op is Ncp2RetiredMirrorOp {
+  return (NCP2_RETIRED_MIRROR_OPS as readonly string[]).includes(op);
 }
 
 /** Capability descriptions explain the actual grant, independent of Agent brands. */
