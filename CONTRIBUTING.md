@@ -22,6 +22,7 @@ The [existing CI](.github/workflows/ci.yml) runs the following checks. Use the G
 go test ./...
 go vet ./...
 python3 conformance.py
+python3 conformance.py --ncp2 --fixture
 python3 -m unittest discover -s python/tests -v
 node --test typescript/test/*.test.mjs
 npm exec --yes --package typescript@5.9.3 -- tsc -p typescript/tsconfig.json
