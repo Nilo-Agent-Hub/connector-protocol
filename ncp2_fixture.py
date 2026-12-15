@@ -1947,8 +1947,10 @@ class LocalTransportCore:
             return
         info["down_seq"] += 1
         ack_frame = make_frame("ack", info["down_seq"], info["last_up_seq"], {}, agent_id=agent_id)
-        self._send_local_line(info["conn"], ack_frame)
+        # Record before sending: the peer may observe the ack and log its upstream
+        # call before this thread resumes, which would invert the timestamps.
         self._record_event("core_sent_ack", {"agentId": agent_id, "ack": info["last_up_seq"]})
+        self._send_local_line(info["conn"], ack_frame)
 
     def _handle_connector_frame(self, agent_id: str, cframe: Dict[str, Any]) -> bool:
         ftype = cframe.get("type")
