@@ -21,18 +21,120 @@ const InstanceHeader = "X-Nilo-Connector-Instance"
 const LeaseSeconds = 90
 const HeartbeatIntervalSeconds = 30
 
+// WorkErrorSessionMissing is the permanent error code returned when a host
+// confirms that a referenced native session (sessionRef) no longer exists.
+const WorkErrorSessionMissing = "session_missing"
+
+// Missing-session fallback policies for SessionRecovery.OnMissing.
+const (
+	SessionMissingRequireDecision      = "require_decision"
+	SessionMissingNewSessionWithNotice = "new_session_with_notice"
+)
+
+// SessionMissingPolicies lists the allowed SessionRecovery.OnMissing values.
+var SessionMissingPolicies = []string{SessionMissingRequireDecision, SessionMissingNewSessionWithNotice}
+
+// NCP2RetiredMirrorOps lists NCP 1.x mirror-sync write operations retired from
+// the NCP 2.0 minimal pointer contract.
+var NCP2RetiredMirrorOps = []string{"coding.session.upsert", "catalog.upsert", "native.ingest"}
+
+// IsNCP2RetiredMirrorOp reports whether op is an NCP 1.x mirror-sync write
+// operation retired from the NCP 2.0 minimal pointer contract.
+func IsNCP2RetiredMirrorOp(op string) bool { return slices.Contains(NCP2RetiredMirrorOps, op) }
+
+// SessionRecovery declares whether a connector or agent can resume an existing
+// native session by opaque sessionRef and how missing sessions are handled.
+// It is behavioral metadata only and never grants additional Hub capabilities.
+type SessionRecovery struct {
+	ResumeByRef bool   `json:"resumeByRef"`
+	OnMissing   string `json:"onMissing,omitempty"`
+}
+
+// Validate checks the sessionRecovery invariants. When ResumeByRef is true,
+// OnMissing must not be new_session_with_notice (no silent rebinding).
+func (s SessionRecovery) Validate() error {
+	switch s.OnMissing {
+	case "":
+	case SessionMissingRequireDecision:
+	case SessionMissingNewSessionWithNotice:
+		if s.ResumeByRef {
+			return fmt.Errorf("invalid sessionRecovery: resumeByRef requires %s", SessionMissingRequireDecision)
+		}
+	default:
+		return fmt.Errorf("invalid sessionRecovery onMissing: %s", s.OnMissing)
+	}
+	return nil
+}
+
+// EffectiveOnMissing returns the effective missing-session policy.
+func (s SessionRecovery) EffectiveOnMissing() string {
+	if s.OnMissing != "" {
+		return s.OnMissing
+	}
+	if s.ResumeByRef {
+		return SessionMissingRequireDecision
+	}
+	return SessionMissingNewSessionWithNotice
+}
+
+// ValidateSessionRecovery validates a decoded JSON object against the
+// sessionRecovery contract (used by manifests, NCP 2 hello, and runtime reports).
+func ValidateSessionRecovery(raw map[string]any) error {
+	if raw == nil {
+		return fmt.Errorf("invalid sessionRecovery")
+	}
+	for key := range raw {
+		if key != "resumeByRef" && key != "onMissing" {
+			return fmt.Errorf("invalid sessionRecovery key: %s", key)
+		}
+	}
+	resumeByRef, ok := raw["resumeByRef"].(bool)
+	if !ok {
+		return fmt.Errorf("invalid sessionRecovery resumeByRef")
+	}
+	var onMissing string
+	if value, exists := raw["onMissing"]; exists {
+		s, ok := value.(string)
+		if !ok || (s != SessionMissingRequireDecision && s != SessionMissingNewSessionWithNotice) {
+			return fmt.Errorf("invalid sessionRecovery onMissing")
+		}
+		onMissing = s
+	}
+	return (SessionRecovery{ResumeByRef: resumeByRef, OnMissing: onMissing}).Validate()
+}
+
+// UnmarshalJSON enforces strict wire validation so omitted resumeByRef, unknown
+// keys, null/empty onMissing, and contradictory combinations are rejected.
+func (s *SessionRecovery) UnmarshalJSON(data []byte) error {
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return fmt.Errorf("invalid sessionRecovery")
+	}
+	if err := ValidateSessionRecovery(raw); err != nil {
+		return err
+	}
+	s.ResumeByRef = raw["resumeByRef"].(bool)
+	if v, ok := raw["onMissing"].(string); ok {
+		s.OnMissing = v
+	} else {
+		s.OnMissing = ""
+	}
+	return nil
+}
+
 type Protocol struct {
 	Major int `json:"major"`
 	Minor int `json:"minor"`
 }
 
 type Manifest struct {
-	SchemaVersion int      `json:"schemaVersion"`
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Version       string   `json:"version"`
-	Protocol      Protocol `json:"protocol"`
-	Capabilities  []string `json:"capabilities"`
+	SchemaVersion   int              `json:"schemaVersion"`
+	ID              string           `json:"id"`
+	Name            string           `json:"name"`
+	Version         string           `json:"version"`
+	Protocol        Protocol         `json:"protocol"`
+	Capabilities    []string         `json:"capabilities"`
+	SessionRecovery *SessionRecovery `json:"sessionRecovery,omitempty"`
 }
 
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*){2,}$`)
@@ -79,6 +181,11 @@ func (m Manifest) Validate() error {
 	if !seen["channel.receive"] || !seen["channel.send"] {
 		return fmt.Errorf("channel.receive and channel.send are required")
 	}
+	if m.SessionRecovery != nil {
+		if err := m.SessionRecovery.Validate(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -90,6 +197,12 @@ func Equal(a, b *Manifest) bool {
 		return a == nil && b == nil
 	}
 	if a.SchemaVersion != b.SchemaVersion || a.ID != b.ID || a.Name != b.Name || a.Version != b.Version || a.Protocol != b.Protocol || len(a.Capabilities) != len(b.Capabilities) {
+		return false
+	}
+	if (a.SessionRecovery == nil) != (b.SessionRecovery == nil) {
+		return false
+	}
+	if a.SessionRecovery != nil && *a.SessionRecovery != *b.SessionRecovery {
 		return false
 	}
 	left, right := slices.Clone(a.Capabilities), slices.Clone(b.Capabilities)

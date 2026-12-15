@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MIT
 /** Provider-independent NCP runtime contracts. New Connectors should import this module. */
 import type { FilePolicy } from './file-references.js';
+import {
+  effectiveSessionMissingPolicy,
+  sessionRecoveryError,
+  type SessionMissingPolicy,
+  type SessionRecoveryCapability,
+} from './connector-protocol.js';
+export { effectiveSessionMissingPolicy, sessionRecoveryError, type SessionMissingPolicy, type SessionRecoveryCapability };
 
 export interface RuntimeModel {
   model: string;
@@ -122,6 +129,8 @@ export interface RuntimeCapabilities {
   liveTurnSettings?: string[];
   /** Save model and optional effort for the next turn while running/waiting. Requires switchModel and gateway opt-in. */
   nextTurnModel?: boolean;
+  /** Optional session recovery declaration shared with manifests and NCP 2 hello. */
+  sessionRecovery?: SessionRecoveryCapability;
 }
 
 /** Checks the generic NCP 1.2 capability extensions; other fields are validated by the enclosing wire boundary. */
@@ -145,6 +154,7 @@ export function genericRuntimeCapabilityExtensionsError(value: Record<string, un
     if (value.updateSettings !== true || !Array.isArray(next) || !Array.isArray(keys) || keys.length > 64 || new Set(keys).size !== keys.length || keys.some(key => typeof key !== 'string' || !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(key) || !Array.isArray(next) || !next.includes(key))) return 'liveTurnSettings';
   }
   if ('nextTurnModel' in value && (typeof value.nextTurnModel !== 'boolean' || value.nextTurnModel && value.switchModel !== true)) return 'nextTurnModel';
+  if ('sessionRecovery' in value && sessionRecoveryError(value.sessionRecovery) !== null) return 'sessionRecovery';
   if ('commands' in value) {
     const commands = value.commands;
     if (!Array.isArray(commands) || commands.length > RUNTIME_MAX_COMMANDS) return 'commands';

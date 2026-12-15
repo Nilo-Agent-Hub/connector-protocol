@@ -1,0 +1,129 @@
+{
+  "description": "NCP 2.0 minimal pointer contract shared vectors for Go, Python, and TypeScript.",
+  "sessionMissingError": "session_missing",
+  "retiredMirrorOps": [
+    "coding.session.upsert",
+    "catalog.upsert",
+    "native.ingest"
+  ],
+  "activeOps": [
+    "native.created",
+    "conversation.create",
+    "message.create",
+    "approval.request"
+  ],
+  "validSessionRecovery": [
+    {
+      "value": {"resumeByRef": true},
+      "effectiveOnMissing": "require_decision"
+    },
+    {
+      "value": {"resumeByRef": true, "onMissing": "require_decision"},
+      "effectiveOnMissing": "require_decision"
+    },
+    {
+      "value": {"resumeByRef": false},
+      "effectiveOnMissing": "new_session_with_notice"
+    },
+    {
+      "value": {"resumeByRef": false, "onMissing": "new_session_with_notice"},
+      "effectiveOnMissing": "new_session_with_notice"
+    },
+    {
+      "value": {"resumeByRef": false, "onMissing": "require_decision"},
+      "effectiveOnMissing": "require_decision"
+    }
+  ],
+  "invalidSessionRecovery": [
+    null,
+    true,
+    "require_decision",
+    [],
+    {},
+    {"onMissing": "require_decision"},
+    {"resumeByRef": null},
+    {"resumeByRef": "true"},
+    {"resumeByRef": 1},
+    {"resumeByRef": true, "onMissing": "new_session_with_notice"},
+    {"resumeByRef": true, "onMissing": null},
+    {"resumeByRef": true, "onMissing": ""},
+    {"resumeByRef": false, "onMissing": "silent_rebind"},
+    {"resumeByRef": false, "onMissing": 0},
+    {"resumeByRef": true, "extra": true}
+  ],
+  "validManifests": [
+    {
+      "schemaVersion": 1,
+      "id": "org.example.legacy",
+      "name": "Legacy Connector",
+      "version": "1.0.0",
+      "protocol": {"major": 1, "minor": 4},
+      "capabilities": ["channel.receive", "channel.send"]
+    },
+    {
+      "schemaVersion": 1,
+      "id": "org.example.resumable",
+      "name": "Resumable Connector",
+      "version": "1.0.0",
+      "protocol": {"major": 1, "minor": 4},
+      "capabilities": ["channel.receive", "channel.send", "coding.sessions"],
+      "sessionRecovery": {"resumeByRef": true}
+    },
+    {
+      "schemaVersion": 1,
+      "id": "org.example.resumable-explicit",
+      "name": "Resumable Explicit",
+      "version": "1.0.0",
+      "protocol": {"major": 1, "minor": 4},
+      "capabilities": ["channel.receive", "channel.send"],
+      "sessionRecovery": {"resumeByRef": true, "onMissing": "require_decision"}
+    },
+    {
+      "schemaVersion": 1,
+      "id": "org.example.ephemeral",
+      "name": "Ephemeral Connector",
+      "version": "1.0.0",
+      "protocol": {"major": 1, "minor": 4},
+      "capabilities": ["channel.receive", "channel.send"],
+      "sessionRecovery": {"resumeByRef": false, "onMissing": "new_session_with_notice"}
+    }
+  ],
+  "invalidManifests": [
+    {
+      "schemaVersion": 1,
+      "id": "org.example.bad-policy",
+      "name": "Bad Policy",
+      "version": "1.0.0",
+      "protocol": {"major": 1, "minor": 4},
+      "capabilities": ["channel.receive", "channel.send"],
+      "sessionRecovery": {"resumeByRef": true, "onMissing": "new_session_with_notice"}
+    },
+    {
+      "schemaVersion": 1,
+      "id": "org.example.missing-flag",
+      "name": "Missing Flag",
+      "version": "1.0.0",
+      "protocol": {"major": 1, "minor": 4},
+      "capabilities": ["channel.receive", "channel.send"],
+      "sessionRecovery": {}
+    },
+    {
+      "schemaVersion": 1,
+      "id": "org.example.extra-key",
+      "name": "Extra Key",
+      "version": "1.0.0",
+      "protocol": {"major": 1, "minor": 4},
+      "capabilities": ["channel.receive", "channel.send"],
+      "sessionRecovery": {"resumeByRef": false, "unknown": true}
+    },
+    {
+      "schemaVersion": 1,
+      "id": "org.example.empty-policy",
+      "name": "Empty Policy",
+      "version": "1.0.0",
+      "protocol": {"major": 1, "minor": 4},
+      "capabilities": ["channel.receive", "channel.send"],
+      "sessionRecovery": {"resumeByRef": true, "onMissing": ""}
+    }
+  ]
+}

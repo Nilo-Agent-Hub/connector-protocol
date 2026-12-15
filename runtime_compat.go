@@ -8,7 +8,7 @@ import "fmt"
 var RuntimeNativeSettings = []string{"codex", "claude"}
 
 // RuntimeCapabilityExtensionKeys preserves the complete compatibility contract.
-var RuntimeCapabilityExtensionKeys = []string{"maxInputLength", "modelScopes", "nativeSettings", "commands", "boundSessionSettings", "nextTurnSettings", "nextTurnModel", "reviewUncommitted", "liveTurnSettings"}
+var RuntimeCapabilityExtensionKeys = []string{"maxInputLength", "modelScopes", "nativeSettings", "commands", "boundSessionSettings", "nextTurnSettings", "nextTurnModel", "reviewUncommitted", "liveTurnSettings", "sessionRecovery"}
 
 // ValidateRuntimeCapabilityExtensions retains the installed-client entry point,
 // composing generic capability checks with the explicit native contract boundary.

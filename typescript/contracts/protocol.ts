@@ -182,8 +182,8 @@ export interface CodingInput extends CodingInputSelection {
   anchorSeq?: number;
   /** The owner settled an uncertain execution; it no longer counts as backlog. */
   reviewed?: boolean;
-  /** Classified from the session `failure` that ended this input's turn. */
-  failureReason?: 'quota' | (string & {});
+  /** Classified from the session `failure` or permanent work error that ended this input's turn. */
+  failureReason?: 'quota' | 'session_missing' | (string & {});
   /** Present with `failureReason: 'quota'`. */
   quota?: { resetsAt: string | null; scope: string | null };
   /** Explicit continuation or zero-progress retry initiated via topic resume. */

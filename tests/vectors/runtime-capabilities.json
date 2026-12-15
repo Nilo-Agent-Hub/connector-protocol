@@ -14,7 +14,12 @@
     {"inspect": true, "maxInputLength": 32000, "modelScopes": ["conversation", "defaults"], "nativeSettings": "codex", "boundSessionSettings": true,
      "commands": [{"command": "/new", "description": "New topic", "newTopic": true}, {"command": "/model", "description": "Switch model", "usage": "/model name"}]},
     {"maxInputLength": 1, "modelScopes": [], "nativeSettings": "claude", "commands": []},
-    {"maxInputLength": 1000000, "modelScopes": ["draft", "conversation", "defaults"]}
+    {"maxInputLength": 1000000, "modelScopes": ["draft", "conversation", "defaults"]},
+    {"sessionRecovery": {"resumeByRef": true}},
+    {"sessionRecovery": {"resumeByRef": true, "onMissing": "require_decision"}},
+    {"sessionRecovery": {"resumeByRef": false}},
+    {"sessionRecovery": {"resumeByRef": false, "onMissing": "new_session_with_notice"}},
+    {"sessionRecovery": {"resumeByRef": false, "onMissing": "require_decision"}}
   ],
   "invalid": [
     {"reviewUncommitted": true},
@@ -54,7 +59,17 @@
     {"commands": [{"command": "/new", "description": "x", "extra": true}]},
     {"commands": [{"command": "/new", "description": "x", "newTopic": "yes"}]},
     {"commands": [{"command": "/new", "description": "x", "usage": ""}]},
-    {"commands": [{"description": "x"}]}
+    {"commands": [{"description": "x"}]},
+    {"sessionRecovery": null},
+    {"sessionRecovery": []},
+    {"sessionRecovery": {}},
+    {"sessionRecovery": {"resumeByRef": "true"}},
+    {"sessionRecovery": {"resumeByRef": 1}},
+    {"sessionRecovery": {"resumeByRef": true, "onMissing": "new_session_with_notice"}},
+    {"sessionRecovery": {"resumeByRef": true, "onMissing": null}},
+    {"sessionRecovery": {"resumeByRef": true, "onMissing": ""}},
+    {"sessionRecovery": {"resumeByRef": false, "onMissing": "silent_rebind"}},
+    {"sessionRecovery": {"resumeByRef": true, "extra": true}}
   ],
   "newTopic": {
     "commands": [{"command": "/new", "description": "New topic", "newTopic": true}, {"command": "/stop", "description": "Stop"}],
