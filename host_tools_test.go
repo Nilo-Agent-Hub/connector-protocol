@@ -83,3 +83,14 @@ func TestSelfToolAndOptionalDelegationReference(t *testing.T) {
 		}
 	}
 }
+
+func TestSelfToolRequiresSeparateApproval(t *testing.T) {
+	legacy := Manifest{SchemaVersion: 1, ID: "org.example.work", Name: "Work", Version: "1.0.0",
+		Protocol: Protocol{1, 3}, Capabilities: []string{"channel.send", "channel.receive", "agent.delegation"}}
+	extended := legacy
+	extended.Capabilities = append(slices.Clone(legacy.Capabilities), "bot.self")
+	if legacy.Validate() != nil || extended.Validate() != nil || legacy.Has("bot.self") || !extended.Has("bot.self") ||
+		Equal(&legacy, &extended) || legacy.Digest() == extended.Digest() {
+		t.Fatal("declaring bot.self must change approval identity without affecting the existing declaration")
+	}
+}
