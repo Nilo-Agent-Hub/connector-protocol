@@ -179,7 +179,12 @@ class NCP2ProtocolInvariantTests(unittest.TestCase):
             conn2.send_and_wait_ack("work.start", {"workId": w2["workId"], "claimKey": w2["claimKey"]})
             # Connector crashes before settling (after work.start ack)
             conn2.close()
-            self.assertEqual(store.ledger[w2["claimKey"]]["state"], "running")
+            # The local acknowledgement precedes the upstream flush. Synchronize
+            # with that frame handler before fencing its epoch on reconnect.
+            with core2.lock:
+                self.assertEqual(store.ledger[w2["claimKey"]]["state"], "running")
+                with hub.lock:
+                    self.assertEqual(hub.works[w2["workId"]]["state"], "running")
 
             restarted_host2 = ncp2_fixture.ReferenceHostClient(hub.port, cred, "core-2-restarted", store=store)
             w_restart2 = restarted_host2.connect([agent], emit_current_state=False)
