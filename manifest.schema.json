@@ -85,6 +85,7 @@
           "space.items",
           "space.context",
           "space.issues.v1",
+          "bot.self",
           "turn.artifacts",
           "conversation.read"
         ]

@@ -20,6 +20,11 @@
             "minLength": 1,
             "maxLength": 128
           },
+          "matterId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Associate this delegation with an existing matter when bot.self is available."
+          },
           "files": {
             "type": "array",
             "maxItems": 10,
@@ -893,6 +898,82 @@
           },
           "triggersDeployOnMerge": {
             "type": "boolean"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "bot.self": [
+    {
+      "name": "agent_hub_self",
+      "description": "Use get to read this assistant’s name, folder, conversations, open matters and schedules. Use matter_create with a title and a stable operationId, optionally doneWhen, spaceId and state (active or suggested). Reuse the operationId on retry. Use matter_update with matterId and the changed fields. For waiting, say what is needed in waitingFor. Use matter_link with matterId and either a conversationId or a web URL and title.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "get",
+              "matter_create",
+              "matter_update",
+              "matter_link"
+            ]
+          },
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "matterId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "doneWhen": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 2000
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "suggested",
+              "active",
+              "waiting",
+              "done",
+              "dropped"
+            ]
+          },
+          "waitingFor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "result": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 2000
+          },
+          "spaceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
           }
         },
         "required": [
