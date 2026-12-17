@@ -11,3 +11,9 @@ const create: Pick<RuntimeRequest, 'kind' | 'payload' | 'result'> = {
 const compatible: Pick<Legacy.RuntimeRequest, 'kind' | 'payload' | 'result'> = create;
 // @ts-expect-error Clients cannot supply initialization file paths.
 create.payload.files = ['example.md'];
+
+const origin: Pick<RuntimeCapabilities, 'requestOrigin'> = {};
+origin.requestOrigin = true;
+const trustedReads: Pick<Legacy.RuntimeCapabilities, 'requestOrigin'> = origin;
+// @ts-expect-error Origin support is a flag, never a caller-selected conversation.
+trustedReads.requestOrigin = 'target';

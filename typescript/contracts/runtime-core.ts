@@ -115,6 +115,8 @@ export interface RuntimeCapabilities {
   reasoning?: boolean; manageProjects?: boolean; createProjectFolder?: boolean; updateSettings?: boolean; manageSkills?: boolean; manageMcp?: boolean;
   initialSelection?: boolean; defaultsWhileBusy?: boolean; inputQueue?: boolean; inputSkills?: boolean;
   asyncQuestions?: boolean; steerInput?: boolean; sideConversation?: 'ephemeral' | 'inline';
+  /** Attaches the trusted source conversation to scoped reads and target discovery. */
+  requestOrigin?: boolean;
   /** NCP 1.2: largest accepted user input text length in UTF-16 code units (1..1000000). */
   maxInputLength?: number;
   /** NCP 1.2: where switch-model / selection is accepted; unique entries. */

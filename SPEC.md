@@ -555,6 +555,18 @@ participate in durable message revision, retry and PATCH handling, including
 updates with unchanged summary text. An activity detail is historical output;
 it must never be presented as the current contents of the workspace.
 
+#### Trusted request origin
+
+A runtime may report `requestOrigin: true` when it attaches the source
+conversation ID from its trusted invocation context to conversation listing,
+message reads, delegation target discovery, and knowledge entry search and
+read requests. Use the `conversationId` query parameter or the
+`X-Nilo-Conversation-Id` header. The origin is independent of the selected
+target conversation, which stays in the request path. Tool arguments must
+never supply or override the origin. If the context is missing, a runtime
+advertising this capability must reject the operation locally. The server
+checks ownership and scope. Omission makes no assertion of origin support.
+
 #### Optional project folder creation
 
 A runtime with `manageProjects` may additionally report `createProjectFolder: true`.
