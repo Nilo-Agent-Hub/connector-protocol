@@ -555,6 +555,24 @@ participate in durable message revision, retry and PATCH handling, including
 updates with unchanged summary text. An activity detail is historical output;
 it must never be presented as the current contents of the workspace.
 
+#### Optional project folder creation
+
+A runtime with `manageProjects` may additionally report `createProjectFolder: true`.
+Only then may a client request `create-project-folder` at instance scope with
+`{directoryId, folder, name, soul}`. Omission grants no creation capability.
+The parent must be a previously browsed directory within an authorized root.
+Revalidate it before use and never follow symbolic links. The child name
+`folder` is one component of 1–80 Unicode code points, with no leading dot,
+slash, backslash or control character. `name` labels the project and `soul`
+is initial text of at most 8,000 code points.
+
+Create the child exclusively. An existing entry returns `conflict` unchanged.
+Initialize only the fixed files `SOUL.md` (verbatim text), `MEMORY.md` (a heading),
+`AGENTS.md` and `CLAUDE.md` (identical local instructions). Register and return
+`{project}` as for `register-project`. Remove only the operation's own additions
+on failure. Replay of the same request ID and payload returns the recorded
+outcome. Registering an existing project never initializes files.
+
 #### Read-only repository changes
 
 A Connector may report optional `capabilities.reviewChanges:true` to offer a
