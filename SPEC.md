@@ -21,6 +21,24 @@ them. A declaration does not grant access. An absent declaration means support
 is unknown; hosts may fall back to a known connector list. Earlier manifests
 remain valid. This addition does not change tool calls or item state transitions.
 
+The optional `bot.self` capability exposes `agent_hub_self` only in a
+conversation belonging to a personal assistant. It requires explicit approval
+and a current instance declaration. Do not infer this capability from a client
+name or another tool. Send the tool arguments as JSON to
+`POST /api/connector/self`. Bind the actual source conversation in the
+`conversationId` query parameter or `X-Nilo-Conversation-Id` header. The
+`conversationId` inside a link request identifies its destination. The host
+derives the assistant and any space restriction from the source.
+
+`get` returns the assistant name, folderPath, conversations, open matters and
+automations. Mutations return the affected matter. Creation requires a stable
+`operationId` and defaults to active. Restricted conversations inherit their
+space and may access only matters in that space. A link accepts a conversation
+or a titled HTTP(S) URL. When both delegation and this capability are available,
+`agent_hub_ask` may include an existing `matterId` to associate the target
+conversation. Peers without the extension omit this optional argument and
+continue to delegate as before.
+
 `notify` publishes `agent_hub_notify`. Only `title` is required. Existing calls
 with `body`, `linkTopic` and priority `normal` or `urgent` remain valid.
 The optional extension adds a summary (up to 300 Unicode code points), a

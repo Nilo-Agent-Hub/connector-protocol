@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -33,6 +34,52 @@ func TestPackagedCatalog(t *testing.T) {
 		m.Protocol.Minor = 2
 		if m.Validate() == nil {
 			t.Fatal("host tools require 1.3")
+		}
+	}
+}
+
+func TestSelfToolAndOptionalDelegationReference(t *testing.T) {
+	for capability, name := range map[string]string{"bot.self": "agent_hub_self", "agent.delegation": "agent_hub_ask"} {
+		tools, err := HostTools(capability)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, raw := range tools {
+			var tool struct {
+				Name        string
+				InputSchema struct {
+					Properties map[string]struct {
+						Format string
+						Enum   []string
+					}
+					Required             []string
+					AdditionalProperties bool
+				}
+			}
+			if err := json.Unmarshal(raw, &tool); err != nil {
+				t.Fatal(err)
+			}
+			if tool.Name != name {
+				continue
+			}
+			found = true
+			s := tool.InputSchema
+			if s.AdditionalProperties || s.Properties["matterId"].Format != "uuid" {
+				t.Fatal(name)
+			}
+			for _, k := range s.Required {
+				if k == "matterId" {
+					t.Fatal("matterId must be optional")
+				}
+			}
+			if capability == "bot.self" && (len(s.Required) != 1 || s.Required[0] != "action" ||
+				!slices.Equal(s.Properties["action"].Enum, []string{"get", "matter_create", "matter_update", "matter_link"})) {
+				t.Fatal("unexpected self actions")
+			}
+		}
+		if !found {
+			t.Fatal(name)
 		}
 	}
 }
