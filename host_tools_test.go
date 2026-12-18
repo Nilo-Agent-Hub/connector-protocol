@@ -74,7 +74,8 @@ func TestSelfToolAndOptionalDelegationReference(t *testing.T) {
 				}
 			}
 			if capability == "bot.self" && (len(s.Required) != 1 || s.Required[0] != "action" ||
-				!slices.Equal(s.Properties["action"].Enum, []string{"get", "matter_create", "matter_update", "matter_link"})) {
+				!slices.Equal(s.Properties["action"].Enum, []string{"get", "matter_create", "matter_update", "matter_link", "schedule_create", "schedule_list", "schedule_cancel"}) ||
+				s.Properties["automationId"].Format != "uuid") {
 				t.Fatal("unexpected self actions")
 			}
 		}

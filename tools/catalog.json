@@ -910,7 +910,7 @@
   "bot.self": [
     {
       "name": "agent_hub_self",
-      "description": "Use get to read this assistant’s name, folder, conversations, open matters and schedules. Use matter_create with a title and a stable operationId, optionally doneWhen, spaceId and state (active or suggested). Reuse the operationId on retry. Use matter_update with matterId and the changed fields. For waiting, say what is needed in waitingFor. Use matter_link with matterId and either a conversationId or a web URL and title.",
+      "description": "Use get to read this assistant’s name, folder, conversations, open and recently dropped matters, and schedules. Use matter_create with a title and a stable operationId, optionally doneWhen, spaceId and state (active or suggested). Reuse the operationId on retry. Use matter_update with matterId and the changed fields. For waiting, say what is needed in waitingFor. Use matter_link with matterId and either a conversationId or a web URL and title. Use schedule_create with name, 5-field cron, optional IANA timezone, instruction, and optional operationId (minimum 15-minute interval, up to 20 per assistant). Use schedule_list to list schedules and schedule_cancel with automationId to cancel a schedule created by this assistant.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -920,7 +920,10 @@
               "get",
               "matter_create",
               "matter_update",
-              "matter_link"
+              "matter_link",
+              "schedule_create",
+              "schedule_list",
+              "schedule_cancel"
             ]
           },
           "operationId": {
@@ -974,6 +977,30 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2048
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "cron": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 64
+          },
+          "instruction": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "automationId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [

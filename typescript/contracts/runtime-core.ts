@@ -43,6 +43,8 @@ export interface ProjectListing {
   parentId: string | null;
   directories: ProjectDirectory[];
   truncated: boolean;
+  /** Optional root directory ID designated for new personal assistant workspaces. */
+  defaultBotRootId?: string | null;
 }
 
 /** Read-only observations of the repository belonging to a conversation. */
@@ -112,7 +114,7 @@ export const RUNTIME_MAX_COMMANDS = 64;
 export interface RuntimeCapabilities {
   /** Consume frozen conversation.runtimeSelection before first native input; includes opt-in NCP 1.2 messaging Connectors. */
   sessionSelection?: boolean; createSession?: boolean; inspect: boolean; switchModel: boolean; syncConnections: boolean; readFiles: boolean; reviewChanges?: boolean; reviewUncommitted?: boolean;
-  reasoning?: boolean; manageProjects?: boolean; createProjectFolder?: boolean; updateSettings?: boolean; manageSkills?: boolean; manageMcp?: boolean;
+  reasoning?: boolean; manageProjects?: boolean; createProjectFolder?: boolean; createDirectory?: boolean; updateSettings?: boolean; manageSkills?: boolean; manageMcp?: boolean;
   initialSelection?: boolean; defaultsWhileBusy?: boolean; inputQueue?: boolean; inputSkills?: boolean;
   asyncQuestions?: boolean; steerInput?: boolean; sideConversation?: 'ephemeral' | 'inline';
   /** Attaches the trusted source conversation to scoped reads and target discovery. */
@@ -220,7 +222,7 @@ export interface RuntimeReport {
   files: { id: string; name: string; source: string; loaded: boolean | null }[];
 }
 
-export type RuntimeRequestKind = 'input-skills' | 'inspect' | 'switch-model' | 'read-file' | 'list-changes' | 'read-diff' | 'browse-projects' | 'register-project' | 'create-project-folder' | 'update-settings' | 'set-skill' | 'set-mcp' | 'reload-mcp' | 'update-runtime';
+export type RuntimeRequestKind = 'input-skills' | 'inspect' | 'switch-model' | 'read-file' | 'list-changes' | 'read-diff' | 'browse-projects' | 'register-project' | 'create-project-folder' | 'create-directory' | 'update-settings' | 'set-skill' | 'set-mcp' | 'reload-mcp' | 'update-runtime';
 export type RuntimeRequestStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'uncertain';
 export interface RuntimeRequest {
   /** Server-owned file policy for review requests; never accepted from callers. */
@@ -232,7 +234,7 @@ export interface RuntimeRequest {
   payload: { compare?: 'uncommitted'; projectId?: string; choiceId?: string; fileId?: string; snapshotId?: string; effort?: string; directoryId?: string; folder?: string; name?: string; soul?: string; settings?: Record<string, RuntimeSettingValue>; targetId?: string; enabled?: boolean };
   status: RuntimeRequestStatus;
   error: string | null;
-  result: { skills?: NonNullable<RuntimeReport['skills']>; file?: { name: string; text: string; truncated: boolean; source: string }; changes?: RuntimeChanges; diff?: RuntimeDiff; listing?: ProjectListing; project?: { id: string; name: string; path: string } } | null;
+  result: { skills?: NonNullable<RuntimeReport['skills']>; file?: { name: string; text: string; truncated: boolean; source: string }; changes?: RuntimeChanges; diff?: RuntimeDiff; listing?: ProjectListing; project?: { id: string; name: string; path: string }; directory?: ProjectDirectory } | null;
   createdAt: string;
   updatedAt: string;
 }

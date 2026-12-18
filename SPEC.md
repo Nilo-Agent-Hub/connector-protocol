@@ -30,14 +30,20 @@ name or another tool. Send the tool arguments as JSON to
 `conversationId` inside a link request identifies its destination. The host
 derives the assistant and any space restriction from the source.
 
-`get` returns the assistant name, folderPath, conversations, open matters and
-automations. Mutations return the affected matter. Creation requires a stable
-`operationId` and defaults to active. Restricted conversations inherit their
-space and may access only matters in that space. A link accepts a conversation
-or a titled HTTP(S) URL. When both delegation and this capability are available,
-`agent_hub_ask` may include an existing `matterId` to associate the target
-conversation. Peers without the extension omit this optional argument and
-continue to delegate as before.
+`get` returns the assistant name, folderPath, conversations, open and recently
+dropped matters, and automations. Matter mutations return the affected matter.
+Creation requires a stable `operationId` and defaults to active. Restricted
+conversations inherit their space and may access only matters in that space. A
+link accepts a conversation or a titled HTTP(S) URL. `schedule_create` creates
+a recurring standalone automation bound to the assistant (`name`, 5-field
+`cron`, optional IANA `timezone`, `instruction`, and optional `operationId`),
+enforcing a minimum 15-minute interval and a per-assistant limit of 20 active
+schedules; each run starts a new assistant conversation. `schedule_list` lists
+the assistant's schedules and `schedule_cancel` cancels one created by the
+assistant by `automationId`. When both delegation and this capability are
+available, `agent_hub_ask` may include an existing `matterId` to associate the
+target conversation. Peers without the extension omit this optional argument
+and continue to delegate as before.
 
 `notify` publishes `agent_hub_notify`. Only `title` is required. Existing calls
 with `body`, `linkTopic` and priority `normal` or `urgent` remain valid.
@@ -602,6 +608,15 @@ Initialize only the fixed files `SOUL.md` (verbatim text), `MEMORY.md` (a headin
 `{project}` as for `register-project`. Remove only the operation's own additions
 on failure. Replay of the same request ID and payload returns the recorded
 outcome. Registering an existing project never initializes files.
+
+A root `browse-projects` listing may include an optional `defaultBotRootId`
+identifying a dedicated root directory in `directories` for creating new
+assistant workspaces. A runtime with `manageProjects` may also report
+`createDirectory: true` to accept instance-scoped `create-directory` requests
+with `{directoryId, folder}`, creating an empty child directory with the same
+parent validation, no-symlink, exclusive creation (`conflict` if present), and
+replay guarantees, and returning `{directory}` without writing files or
+registering a project.
 
 #### Read-only repository changes
 
