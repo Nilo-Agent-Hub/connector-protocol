@@ -374,10 +374,24 @@ The host MUST record "started" locally before calling an external system.
 ```json
 {"type":"work.settle","agentId":"…","payload":{
   "workId":"…","claimKey":"…","outcome":"completed|failed|unknown",
-  "reason":"…?","resultDigest":"sha256:…?","result":{}}}
+  "code":"…?","reason":"…?","requeue":false,"safeToRetry":false,
+  "resultDigest":"sha256:…?","result":{}}}
 ```
 
 - The host MUST persist the outcome and its evidence before sending.
+- `code`, `requeue`, and `safeToRetry` are optional fields for `outcome:"failed"`
+  that classify whether the work was declined before any upstream execution:
+  - `code` is a machine-readable failure or decline code (such as `requeue`,
+    `session_busy`, or `session_missing`), separate from human-readable
+    `reason`.
+  - `requeue: true` states that the host declined the item before starting
+    external work and asks the Hub to re-queue or retry it under Hub policy.
+  - `safeToRetry` explicitly states whether automatic retry is safe: `true`
+    asserts no upstream side effect started; `false` vetoes automatic re-queue
+    or retry even when `requeue`, `code`, or `reason` would otherwise appear
+    retryable.
+  - Hosts MUST NOT set `requeue: true` or `safeToRetry: true` once upstream
+    execution may have started; use `outcome:"unknown"` instead.
 - `unknown` means the host started an external call and cannot prove whether
   it took effect (for example the process crashed between the call and its
   record, and the upstream has no idempotent lookup). **A host MUST NOT
