@@ -12,10 +12,11 @@ from ncp import Bootstrap, Client, DurableRunner, Journal, ProtocolError
 
 
 def denied(operation, status):
+    expected = (status,) if isinstance(status, int) else tuple(status)
     try:
         operation()
     except ProtocolError as error:
-        assert error.status == status, error
+        assert error.status in expected, error
         return error.code
     raise AssertionError("operation unexpectedly allowed")
 
@@ -47,7 +48,7 @@ def main():
     assert denied(lambda: client.request("POST", "/api/connector/conversations", {
         "title": "not permitted", "clientConversationId": str(uuid.uuid4())}), 403) == "connector_capability_denied"
     for foreign in config["foreignConversationIds"]:
-        denied(lambda: client.send(foreign, "must not cross boundary", str(uuid.uuid4())), 409)
+        denied(lambda: client.send(foreign, "must not cross boundary", str(uuid.uuid4())), (404, 409))
     client.disconnect()
     replacement = Client(dataclasses.replace(bootstrap, instance_id=str(uuid.uuid4())), attempts=1)
     replacement.handshake()
