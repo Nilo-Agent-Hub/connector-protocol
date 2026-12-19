@@ -451,6 +451,36 @@ class NCP2CLIModeAndLiveProbeTests(unittest.TestCase):
         self.assertEqual(parsed["summary"]["failed"], 1)
         self.assertEqual(parsed["scenarios"][0]["status"], "FAIL")
 
+    def test_live_mode_advances_seq_after_acked_scenario_failure(self) -> None:
+        hub = ncp2_fixture.ReferenceHub(unimplemented_ops={"media.catalog", "conversation.create"})
+        port = hub.start()
+        self.addCleanup(hub.close)
+        cred = hub.register_host()
+        agent = hub.register_agent(cred)
+        agent["config"] = {"declaration": 1}
+        hub.enqueue_work(agent["agentId"], data={"text": "seq-sync"})
+
+        res = self._run_cli(
+            "--ncp2", "--port", str(port), "--scenario", "8,9,10", "--json",
+            env_overrides={
+                "NCP2_TEST_CREDENTIAL": cred,
+                "NCP2_TEST_HOST_ID": "seq-sync-host",
+                "NCP2_TEST_AGENT": json.dumps(agent),
+                "NCP2_TEST_OP_ERRORS": "1",
+                "NCP2_TEST_UNAVAILABLE_READ": "media.catalog",
+                "NCP2_TEST_WRITE_OP": "conversation.create",
+                "NCP2_TEST_STATE": "1",
+                "NCP2_TEST_STREAMING": "1",
+            },
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        report = json.loads(res.stdout)
+        by_slug = {s["slug"]: s for s in report["scenarios"]}
+        self.assertEqual(by_slug["operations"]["status"], "FAIL", report)
+        self.assertEqual(by_slug["state"]["status"], "PASS", report)
+        self.assertEqual(by_slug["streaming"]["status"], "PASS", report)
+        self.assertEqual(len(hub.messages), 1, "streaming message.commit should be evaluated, not deduplicated")
+
 
 if __name__ == "__main__":
     unittest.main()
