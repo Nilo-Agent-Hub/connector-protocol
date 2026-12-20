@@ -50,8 +50,10 @@ func TestSelfToolAndOptionalDelegationReference(t *testing.T) {
 				Name        string
 				InputSchema struct {
 					Properties map[string]struct {
-						Format string
-						Enum   []string
+						Format    string
+						Enum      []string
+						MinLength int
+						MaxLength int
 					}
 					Required             []string
 					AdditionalProperties bool
@@ -74,8 +76,9 @@ func TestSelfToolAndOptionalDelegationReference(t *testing.T) {
 				}
 			}
 			if capability == "bot.self" && (len(s.Required) != 1 || s.Required[0] != "action" ||
-				!slices.Equal(s.Properties["action"].Enum, []string{"get", "matter_create", "matter_update", "matter_link", "schedule_create", "schedule_list", "schedule_cancel"}) ||
-				s.Properties["automationId"].Format != "uuid") {
+				!slices.Equal(s.Properties["action"].Enum, []string{"get", "matter_create", "matter_update", "matter_comment", "matter_link", "schedule_create", "schedule_list", "schedule_cancel"}) ||
+				s.Properties["automationId"].Format != "uuid" ||
+				s.Properties["text"].MinLength != 1 || s.Properties["text"].MaxLength != 8000) {
 				t.Fatal("unexpected self actions")
 			}
 		}
