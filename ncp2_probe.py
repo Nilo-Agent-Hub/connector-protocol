@@ -554,6 +554,13 @@ def run_live_conformance(
                         raise ValueError("Invalid settlement acknowledgment")
                 seq = 7
 
+                def post_session(frames: List[Dict[str, Any]]) -> Tuple[int, Dict[str, Any]]:
+                    nonlocal seq
+                    st, rep = post(frames, session)
+                    if st == 200 and isinstance(rep, dict) and isinstance(rep.get("ack"), int) and rep["ack"] >= seq:
+                        seq = rep["ack"] + 1
+                    return st, rep
+
                 if "delivery" in wanted:
                     record(
                         "delivery",
@@ -591,8 +598,9 @@ def run_live_conformance(
                                 raise ValueError("NCP2_TEST_OP_ERRORS=1 requires NCP2_TEST_UNAVAILABLE_READ")
                             for name, expected in ((op, "unavailable"), ("conformance.undefined", "unknown_op")):
                                 call_id = str(uuid.uuid4())
-                                call = upstream("op.call", seq, {"op": name, "callId": call_id, "args": {}})
-                                status, reply = post([call], session)
+                                start_seq = seq
+                                call = upstream("op.call", start_seq, {"op": name, "callId": call_id, "args": {}})
+                                status, reply = post_session([call])
                                 results = [
                                     f["payload"]
                                     for f in reply["frames"]
@@ -600,14 +608,13 @@ def run_live_conformance(
                                 ]
                                 if (
                                     status != 200
-                                    or reply["ack"] != seq
+                                    or reply["ack"] != start_seq
                                     or len(results) != 1
                                     or results[0]["callId"] != call_id
                                     or results[0]["ok"] is not False
                                     or results[0]["error"]["code"] != expected
                                 ):
                                     raise ValueError("Missing or incorrect operation failure")
-                                seq += 1
                             op_checks.append("unavailable and unknown_op error codes verified")
 
                         if has_write_check:
@@ -616,16 +623,16 @@ def run_live_conformance(
                             first_result = None
                             for _ in range(2):
                                 cid = str(uuid.uuid4())
-                                call = upstream("op.call", seq, {"op": w_op, "callId": cid, "idempotencyKey": idem_key, "args": w_args})
-                                status, reply = post([call], session)
+                                start_seq = seq
+                                call = upstream("op.call", start_seq, {"op": w_op, "callId": cid, "idempotencyKey": idem_key, "args": w_args})
+                                status, reply = post_session([call])
                                 results = [f["payload"] for f in reply["frames"] if f["type"] == "op.result" and f["payload"].get("callId") == cid]
-                                if status != 200 or reply["ack"] != seq or len(results) != 1 or results[0]["ok"] is not True:
+                                if status != 200 or reply["ack"] != start_seq or len(results) != 1 or results[0]["ok"] is not True:
                                     raise ValueError(f"Write op {w_op} failed")
                                 if first_result is None:
                                     first_result = results[0]["result"]
                                 elif results[0]["result"] != first_result:
                                     raise ValueError(f"Write op {w_op} was not idempotent across retries")
-                                seq += 1
                             st_lookup, rep_lookup = get_json(f"/api/v2/machine/ops/{idem_key}")
                             if st_lookup != 200 or rep_lookup.get("status") != "done" or rep_lookup.get("result") != first_result:
                                 raise ValueError("Operation idempotency lookup did not return done with original result")
@@ -637,12 +644,12 @@ def run_live_conformance(
                         if has_read_check:
                             r_op, r_args = _parse_op_env(os.environ["NCP2_TEST_READ_OP"])
                             cid = str(uuid.uuid4())
-                            call = upstream("op.call", seq, {"op": r_op, "callId": cid, "args": r_args})
-                            status, reply = post([call], session)
+                            start_seq = seq
+                            call = upstream("op.call", start_seq, {"op": r_op, "callId": cid, "args": r_args})
+                            status, reply = post_session([call])
                             results = [f["payload"] for f in reply["frames"] if f["type"] == "op.result" and f["payload"].get("callId") == cid]
-                            if status != 200 or reply["ack"] != seq or len(results) != 1 or results[0]["ok"] is not True:
+                            if status != 200 or reply["ack"] != start_seq or len(results) != 1 or results[0]["ok"] is not True:
                                 raise ValueError(f"Read op {r_op} failed")
-                            seq += 1
                             op_checks.append(f"read op {r_op} succeeded without idempotencyKey")
 
                         if has_err_check and has_write_check and has_read_check:
@@ -675,9 +682,10 @@ def run_live_conformance(
                     try:
                         cfg_spec = json.loads(os.environ["NCP2_TEST_CONFIG_UPDATE_OP"])
                         cid = str(uuid.uuid4())
+                        start_seq = seq
                         call = upstream(
                             "op.call",
-                            seq,
+                            start_seq,
                             {
                                 "op": cfg_spec["op"],
                                 "callId": cid,
@@ -685,20 +693,19 @@ def run_live_conformance(
                                 "args": cfg_spec.get("args") or {},
                             },
                         )
-                        status, reply = post([call], session)
+                        status, reply = post_session([call])
                         results = [f["payload"] for f in reply["frames"] if f["type"] == "op.result" and f["payload"].get("callId") == cid]
-                        if status != 200 or reply["ack"] != seq or len(results) != 1 or results[0]["ok"] is not True:
+                        if status != 200 or reply["ack"] != start_seq or len(results) != 1 or results[0]["ok"] is not True:
                             raise ValueError("Configuration update trigger op failed")
-                        seq += 1
                         pushed = next_offer(session, after=offer["seq"], agent_id=agent["agentId"], kind="config.set")
                         assert pushed is not None
                         if pushed["payload"]["kind"] != cfg_spec["kind"]:
                             raise ValueError("Unexpected config.set kind on update")
                         applied_doc = {k: pushed["payload"][k] for k in ("agentId", "kind", "version")}
-                        status, reply = post([upstream("config.applied", seq, applied_doc)], session)
-                        if status != 200 or reply["ack"] != seq or any(f["type"] == "error" for f in reply["frames"]):
+                        applied_seq = seq
+                        status, reply = post_session([upstream("config.applied", applied_seq, applied_doc)])
+                        if status != 200 or reply["ack"] != applied_seq or any(f["type"] == "error" for f in reply["frames"]):
                             raise ValueError("config.applied rejected after live change")
-                        seq += 1
                         config_checks.append(f"mid-session config.set on change ({cfg_spec['kind']}) passed")
                     except Exception as exc:
                         config_failed = f"{type(exc).__name__}: {exc}"
@@ -707,15 +714,15 @@ def run_live_conformance(
                 if "state" in wanted and _env_flag("NCP2_TEST_STATE"):
                     try:
                         conv = work.get("conversationId") or str(uuid.uuid4())
+                        start_seq = seq
                         s_batch = [
-                            upstream("state.set", seq, {"agentId": agent["agentId"], "key": "activity:" + conv, "value": {"state": "running"}, "rev": 1}),
-                            upstream("state.set", seq + 1, {"agentId": agent["agentId"], "key": "activity:" + conv, "value": {"state": "idle"}, "rev": 2}),
-                            upstream("state.clear", seq + 2, {"agentId": agent["agentId"], "key": "activity:" + conv}),
+                            upstream("state.set", start_seq, {"agentId": agent["agentId"], "key": "activity:" + conv, "value": {"state": "running"}, "rev": 1}),
+                            upstream("state.set", start_seq + 1, {"agentId": agent["agentId"], "key": "activity:" + conv, "value": {"state": "idle"}, "rev": 2}),
+                            upstream("state.clear", start_seq + 2, {"agentId": agent["agentId"], "key": "activity:" + conv}),
                         ]
-                        status, reply = post(s_batch, session)
-                        if status != 200 or reply["ack"] != seq + 2 or any(f["type"] == "error" for f in reply["frames"]):
+                        status, reply = post_session(s_batch)
+                        if status != 200 or reply["ack"] != start_seq + 2 or any(f["type"] == "error" for f in reply["frames"]):
                             raise ValueError("Live state.set / state.clear rejected")
-                        seq += 3
                         record(
                             "state",
                             "PASS",
@@ -730,6 +737,7 @@ def run_live_conformance(
                     try:
                         conv = work.get("conversationId") or str(uuid.uuid4())
                         mid = make_uuid7()
+                        start_seq = seq
                         final_commit = {
                             "messageId": mid,
                             "conversationId": conv,
@@ -738,17 +746,16 @@ def run_live_conformance(
                             "body": {"text": "Hello stream"},
                         }
                         st_batch = [
-                            upstream("draft.delta", seq, {"conversationId": conv, "messageId": mid, "offset": 0, "text": "Hello "}),
-                            upstream("message.commit", seq + 1, {"messageId": mid, "conversationId": conv, "revision": 1, "final": False, "body": {"text": "Hello "}}),
-                            upstream("draft.delta", seq + 2, {"conversationId": conv, "messageId": mid, "offset": 6, "text": "stream"}),
-                            upstream("message.commit", seq + 3, final_commit),
+                            upstream("draft.delta", start_seq, {"conversationId": conv, "messageId": mid, "offset": 0, "text": "Hello "}),
+                            upstream("message.commit", start_seq + 1, {"messageId": mid, "conversationId": conv, "revision": 1, "final": False, "body": {"text": "Hello "}}),
+                            upstream("draft.delta", start_seq + 2, {"conversationId": conv, "messageId": mid, "offset": 6, "text": "stream"}),
+                            upstream("message.commit", start_seq + 3, final_commit),
                             # Idempotent replay of final commit with same (messageId, revision)
-                            upstream("message.commit", seq + 4, final_commit),
+                            upstream("message.commit", start_seq + 4, final_commit),
                         ]
-                        status, reply = post(st_batch, session)
-                        if status != 200 or reply["ack"] != seq + 4 or any(f["type"] == "error" for f in reply["frames"]):
+                        status, reply = post_session(st_batch)
+                        if status != 200 or reply["ack"] != start_seq + 4 or any(f["type"] == "error" for f in reply["frames"]):
                             raise ValueError("Live draft.delta / message.commit / idempotent retry rejected")
-                        seq += 5
                         record(
                             "streaming",
                             "PASS",
@@ -763,32 +770,33 @@ def run_live_conformance(
                     try:
                         call_id = str(uuid.uuid4())
                         conversation = work["conversationId"]
+                        start_seq = seq
                         u_batch = [
                             upstream(
                                 "state.set",
-                                seq,
+                                start_seq,
                                 {"agentId": agent["agentId"], "key": "activity:" + conversation, "value": {"state": "running"}, "rev": 1},
                             ),
                             upstream(
                                 "draft.delta",
-                                seq + 1,
+                                start_seq + 1,
                                 {"conversationId": conversation, "messageId": "018fa123-4567-7000-8000-0123456789ab", "offset": 0, "text": "test"},
                             ),
                             upstream(
                                 "op.call",
-                                seq + 2,
+                                start_seq + 2,
                                 {"op": "conversation.create", "callId": call_id, "idempotencyKey": str(uuid.uuid4()), "args": {}},
                             ),
-                            upstream("work.settle", seq + 3, settlement),
+                            upstream("work.settle", start_seq + 3, settlement),
                         ]
-                        status, reply = post(u_batch, session)
+                        status, reply = post_session(u_batch)
                         errors = [(f["payload"]["refSeq"], f["payload"]["code"]) for f in reply["frames"] if f["type"] == "error"]
                         results = [f["payload"] for f in reply["frames"] if f["type"] == "op.result"]
                         settled = [f["payload"] for f in reply["frames"] if f["type"] == "work.settled"]
                         if (
                             status != 200
-                            or reply["ack"] != seq + 3
-                            or errors != [(seq, "unknown_type"), (seq + 1, "unknown_type")]
+                            or reply["ack"] != start_seq + 3
+                            or errors != [(start_seq, "unknown_type"), (start_seq + 1, "unknown_type")]
                             or len(results) != 1
                             or results[0]["callId"] != call_id
                             or results[0]["ok"] is not False
@@ -798,7 +806,6 @@ def run_live_conformance(
                             or settled[0]["status"] != "duplicate"
                         ):
                             raise ValueError("Unsupported output profile blocked a valid settlement")
-                        seq += 4
                         outbox_checks.append("unsupported output profile permanent rejections did not block trailing settle")
                         if "state" in wanted and "state" not in by_slug:
                             record("state", "SKIP", "limited output profile: state.set rejected as unknown_type as expected")
