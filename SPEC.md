@@ -34,7 +34,10 @@ derives the assistant and any space restriction from the source.
 dropped matters, and automations. Matter mutations return the affected matter.
 Creation requires a stable `operationId` and defaults to active. Restricted
 conversations inherit their space and may access only matters in that space. A
-link accepts a conversation or a titled HTTP(S) URL. `schedule_create` creates
+`matter_comment` records Markdown text on an existing matter without sending a
+message, waking anyone, or notifying the owner. It accepts `matterId` and
+`text` (1–8000 characters). A link accepts a conversation or a titled HTTP(S)
+URL. `schedule_create` creates
 a recurring standalone automation bound to the assistant (`name`, 5-field
 `cron`, optional IANA `timezone`, `instruction`, and optional `operationId`),
 enforcing a minimum 15-minute interval and a per-assistant limit of 20 active

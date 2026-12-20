@@ -910,7 +910,7 @@
   "bot.self": [
     {
       "name": "agent_hub_self",
-      "description": "Use get to read this assistant’s name, folder, conversations, open and recently dropped matters, and schedules. Use matter_create with a title and a stable operationId, optionally doneWhen, spaceId and state (active or suggested). Reuse the operationId on retry. Use matter_update with matterId and the changed fields. For waiting, say what is needed in waitingFor. Use matter_link with matterId and either a conversationId or a web URL and title. Use schedule_create with name, 5-field cron, optional IANA timezone, instruction, and optional operationId (minimum 15-minute interval, up to 20 per assistant). Use schedule_list to list schedules and schedule_cancel with automationId to cancel a schedule created by this assistant.",
+      "description": "Use get to read this assistant’s name, folder, conversations, open and recently dropped matters, and schedules. Use matter_create with a title and a stable operationId, optionally doneWhen, spaceId and state (active or suggested). Reuse the operationId on retry. Use matter_update with matterId and the changed fields. Use matter_comment with matterId and text (1–8000 characters) to record progress on a matter without sending a message or notifying the owner. For waiting, say what is needed in waitingFor. Use matter_link with matterId and either a conversationId or a web URL and title. Use schedule_create with name, 5-field cron, optional IANA timezone, instruction, and optional operationId (minimum 15-minute interval, up to 20 per assistant). Use schedule_list to list schedules and schedule_cancel with automationId to cancel a schedule created by this assistant.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -920,6 +920,7 @@
               "get",
               "matter_create",
               "matter_update",
+              "matter_comment",
               "matter_link",
               "schedule_create",
               "schedule_list",
@@ -964,6 +965,11 @@
             "type": "string",
             "minLength": 0,
             "maxLength": 2000
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
           },
           "spaceId": {
             "type": "string",
