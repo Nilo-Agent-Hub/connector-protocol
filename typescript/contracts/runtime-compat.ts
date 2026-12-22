@@ -144,6 +144,7 @@ export const runtimeErrorMessages: Record<string, string> = {
   busy: '这个话题仍在执行任务，请停止或等待完成后再切换。',
   unsupported: '当前运行时版本尚不支持这项操作。',
   unavailable: '运行时暂时无法提供这项信息。',
+  project_limit_reached: '这个 Agent 的工作目录数量已达上限，请先清理后再试。',
   changes_changed: '工作区改动已变化，请刷新列表后重新查看。',
   not_repository: '此话题的工作目录不属于 Git 仓库。',
   git_unavailable: '此主机暂时无法使用 Git。',

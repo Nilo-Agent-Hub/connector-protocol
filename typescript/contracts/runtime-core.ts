@@ -114,7 +114,7 @@ export const RUNTIME_MAX_COMMANDS = 64;
 export interface RuntimeCapabilities {
   /** Consume frozen conversation.runtimeSelection before first native input; includes opt-in NCP 1.2 messaging Connectors. */
   sessionSelection?: boolean; createSession?: boolean; inspect: boolean; switchModel: boolean; syncConnections: boolean; readFiles: boolean; reviewChanges?: boolean; reviewUncommitted?: boolean;
-  reasoning?: boolean; manageProjects?: boolean; createProjectFolder?: boolean; createDirectory?: boolean; updateSettings?: boolean; manageSkills?: boolean; manageMcp?: boolean;
+  reasoning?: boolean; manageProjects?: boolean; registerByPath?: boolean; createProjectFolder?: boolean; createDirectory?: boolean; updateSettings?: boolean; manageSkills?: boolean; manageMcp?: boolean;
   initialSelection?: boolean; defaultsWhileBusy?: boolean; inputQueue?: boolean; inputSkills?: boolean;
   asyncQuestions?: boolean; steerInput?: boolean; sideConversation?: 'ephemeral' | 'inline';
   /** Attaches the trusted source conversation to scoped reads and target discovery. */
@@ -231,7 +231,7 @@ export interface RuntimeRequest {
   agentId: string;
   conversationId: string | null;
   kind: RuntimeRequestKind;
-  payload: { compare?: 'uncommitted'; projectId?: string; choiceId?: string; fileId?: string; snapshotId?: string; effort?: string; directoryId?: string; folder?: string; name?: string; soul?: string; settings?: Record<string, RuntimeSettingValue>; targetId?: string; enabled?: boolean };
+  payload: { compare?: 'uncommitted'; projectId?: string; choiceId?: string; fileId?: string; snapshotId?: string; effort?: string; directoryId?: string; path?: string; folder?: string; name?: string; soul?: string; settings?: Record<string, RuntimeSettingValue>; targetId?: string; enabled?: boolean };
   status: RuntimeRequestStatus;
   error: string | null;
   result: { skills?: NonNullable<RuntimeReport['skills']>; file?: { name: string; text: string; truncated: boolean; source: string }; changes?: RuntimeChanges; diff?: RuntimeDiff; listing?: ProjectListing; project?: { id: string; name: string; path: string }; directory?: ProjectDirectory } | null;
