@@ -621,6 +621,51 @@ parent validation, no-symlink, exclusive creation (`conflict` if present), and
 replay guarantees, and returning `{directory}` without writing files or
 registering a project.
 
+#### Registering a project by path
+
+A runtime with `manageProjects` may additionally report `registerByPath: true`.
+Only then may a client or Hub request `register-project` at instance scope with
+`{path, name?}` as a mutually exclusive alternative to `{directoryId, name?}`.
+`path` is a non-empty string of at most 2,048 characters with no NUL or control
+characters. Omission grants no path-registration capability.
+
+A Connector MUST NOT trust the supplied `path`. Before registering, it MUST
+independently verify that:
+
+- `path` is an absolute path and resolves via realpath to itself (no symbolic
+  links in any component);
+- the resolved directory exists and lies within an authorized workspace root;
+- no path segment relative to that authorized root begins with `.`;
+- the directory is not inside the Connector's own state directory or any
+  protected root provided by the host Core (`NILO_PROTECTED_ROOTS`);
+- on macOS, the directory is not inside OS privacy-protected subdirectories
+  under the real user home (`~/Desktop`, `~/Documents`, `~/Downloads`,
+  `~/Library`, etc., using `NILO_USER_HOME` when process `HOME` is isolated).
+
+If any check fails, the Connector MUST reject the request with `unavailable`.
+If the Connector has reached its registered project limit (100), it MUST reject
+with `project_limit_reached`. On success it returns `{project}` with the same
+shape and replay guarantees as `register-project` by `directoryId`.
+
+#### Core launch environment
+
+A host Core launching a Connector process may pass the following optional
+environment variables:
+
+- `NILO_MACHINE_ROOTS`: JSON array of canonical absolute directory paths
+  representing host-level authorized workspace roots. Connectors merge these
+  with their own configured roots (preserving existing configured root
+  identities and ignoring missing directories at startup) and expose the merged
+  roots in `browse-projects`.
+- `NILO_BOTS_ROOT`: absolute path to the host's default assistant workspace
+  root, used instead of process `HOME` when the Connector runs with an isolated
+  home directory.
+- `NILO_USER_HOME`: real user home directory path, used for OS-protected
+  directory checks when process `HOME` is isolated.
+- `NILO_PROTECTED_ROOTS`: JSON array of canonical absolute directory paths
+  (such as the host Core root and Connector state directories) that Connectors
+  must reject for project browsing, registration, and folder creation.
+
 #### Read-only repository changes
 
 A Connector may report optional `capabilities.reviewChanges:true` to offer a

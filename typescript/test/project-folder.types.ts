@@ -1,9 +1,17 @@
 import type { ProjectListing, RuntimeCapabilities, RuntimeRequest } from '../contracts/runtime-core.js';
 import type * as Legacy from '../contracts/runtime.js';
 
-const projects: Pick<RuntimeCapabilities, 'manageProjects' | 'createProjectFolder' | 'createDirectory'> = { manageProjects: true };
+const projects: Pick<RuntimeCapabilities, 'manageProjects' | 'registerByPath' | 'createProjectFolder' | 'createDirectory'> = { manageProjects: true };
+projects.registerByPath = true;
 projects.createProjectFolder = true;
 projects.createDirectory = true;
+const registerByPath: Pick<RuntimeRequest, 'kind' | 'payload' | 'result'> = {
+  kind: 'register-project',
+  payload: { path: '/workspace/notes', name: 'Notes' },
+  result: { project: { id: 'example', name: 'Notes', path: '/workspace/notes' } },
+};
+const compatibleRegisterByPath: Pick<Legacy.RuntimeRequest, 'kind' | 'payload' | 'result'> = registerByPath;
+void compatibleRegisterByPath;
 const create: Pick<RuntimeRequest, 'kind' | 'payload' | 'result'> = {
   kind: 'create-project-folder',
   payload: { directoryId: 'parent', folder: 'notes', name: 'Notes', soul: 'Initial text' },
