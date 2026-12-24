@@ -1276,6 +1276,35 @@ class ReferenceHub:
             return {"conversationId": str(uuid.uuid4()), "title": args.get("title", "")}
         if op_name == "message.create":
             return {"messageId": make_uuid7(), "conversationId": args.get("conversationId", "")}
+        if op_name == "message.update":
+            return {"messageId": args.get("messageId", make_uuid7()), "revision": 2, "accepted": True}
+        if op_name == "question.ask":
+            return {
+                "questionId": str(uuid.uuid4()),
+                "conversationId": args.get("conversationId", ""),
+                "title": args.get("title", ""),
+                "status": "pending",
+            }
+        if op_name == "question.resolve":
+            return {
+                "questionId": args.get("questionId", str(uuid.uuid4())),
+                "status": "expired",
+                "questions": [],
+            }
+        if op_name == "interaction.create":
+            return {
+                "interactionId": str(uuid.uuid4()),
+                "conversationId": args.get("conversationId", ""),
+                "messageId": make_uuid7(),
+                "version": args.get("version", 1),
+                "clientRequestId": args.get("clientRequestId", ""),
+                "epoch": args.get("epoch", ""),
+                "kind": args.get("kind", "command"),
+                "title": args.get("title", ""),
+                "status": "pending",
+            }
+        if op_name == "approval.request":
+            return {"approvalId": str(uuid.uuid4()), "status": "pending"}
         if op_name == "profile.update":
             new_ver = self.update_config(agent_id, "profile", copy.deepcopy(args))
             return {"updated": True, "version": new_ver}
