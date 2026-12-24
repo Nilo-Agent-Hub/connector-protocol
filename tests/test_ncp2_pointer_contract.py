@@ -101,6 +101,16 @@ class Ncp2SpecPointerContractTests(unittest.TestCase):
             "question.resolve": "questionId",
             "interaction.create": "interactionId",
             "approval.request": "approvalId",
+            "notification.create": "notificationId",
+            "automation.create": "automationId",
+            "automation.cancel": "automationId",
+            "delegation.create": "delegationId",
+            "delegation.cancel": "delegationId",
+            "delegation.answer": "questionId",
+            "profile.update": "agentId",
+            "native.created": "bindingId",
+            "capability.host_key": "resourceId",
+            "file.attach": "attachmentId",
         }
         documented = _extract_table_ops(fields_section)
         for op, id_field in expected_ids.items():
@@ -111,8 +121,21 @@ class Ncp2SpecPointerContractTests(unittest.TestCase):
         import ncp2_fixture
 
         hub = ncp2_fixture.ReferenceHub()
+        cred = hub.register_host("fixture-tok")
+        hub.register_agent(cred, "agent-1")
+        sample_args = {
+            "conversationId": "c1",
+            "questionId": "q1",
+            "messageId": "m1",
+            "automationId": "a1",
+            "delegationId": "d1",
+            "resourceId": "r1",
+            "sessionRef": "ref-1",
+            "name": "file.txt",
+            "size": 12,
+        }
         for op, id_field in expected_ids.items():
-            res = hub._execute_write_op_locked("tok", "agent-1", op, {"conversationId": "c1", "questionId": "q1", "messageId": "m1"})
+            res = hub._execute_write_op_locked(cred, "agent-1", op, sample_args)
             self.assertIn(id_field, res, f"ReferenceHub result for {op} missing {id_field}")
 
 
