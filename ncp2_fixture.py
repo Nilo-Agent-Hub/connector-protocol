@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import tempfile
 import threading
@@ -190,6 +191,15 @@ def compute_work_digest(kind: str, data: Any) -> str:
 
 def _canonical_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def _is_valid_uuid(value: Any) -> bool:
+    return isinstance(value, str) and bool(_UUID_RE.match(value))
 
 
 def _canonical_settlement_content(payload: Dict[str, Any]) -> Tuple[Any, ...]:
@@ -1173,16 +1183,33 @@ class ReferenceHub:
             revision = payload.get("revision")
             final = payload.get("final")
             body = payload.get("body")
+            work_id_raw = payload.get("workId")
+            claim_key_raw = payload.get("claimKey")
             if not mid or not cid or not isinstance(revision, int) or revision < 1 or not isinstance(final, bool) or not isinstance(body, dict):
+                return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+            if work_id_raw is not None and not isinstance(work_id_raw, str):
+                return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+            if claim_key_raw is not None and not isinstance(claim_key_raw, str):
+                return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+            work_id = work_id_raw or ""
+            claim_key = claim_key_raw or ""
+            if work_id and not _is_valid_uuid(work_id):
+                return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+            if claim_key and (not work_id or not _is_valid_uuid(claim_key)):
                 return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
             msg = self.messages.get(mid)
             canonical_body = _canonical_json(body)
             if msg is not None and revision in msg["revisions"]:
                 existing = msg["revisions"][revision]
-                if existing["canonical_body"] == canonical_body and existing["final"] == final:
+                if (
+                    existing["canonical_body"] == canonical_body
+                    and existing["final"] == final
+                    and existing.get("workId", "") == work_id
+                    and existing.get("claimKey", "") == claim_key
+                ):
                     # Idempotent replay: zero additional durable writes
                     return [], False
-                # Conflicting replay on write-once artifact metadata or body
+                # Conflicting replay on write-once artifact metadata, correlation, or body
                 return [self._inline_error(sess, "conflict", seq, ftype, aid)], False
             if msg is not None and "attachmentArtifacts" in body and msg.get("artifacts") is not None:
                 if _canonical_json(body["attachmentArtifacts"]) != msg["artifacts"]:
@@ -1203,6 +1230,8 @@ class ReferenceHub:
                 "final": final,
                 "body": copy.deepcopy(body),
                 "canonical_body": canonical_body,
+                "workId": work_id,
+                "claimKey": claim_key,
             }
             if "attachmentArtifacts" in body:
                 msg["artifacts"] = _canonical_json(body["attachmentArtifacts"])
