@@ -89,6 +89,32 @@ class Ncp2SpecPointerContractTests(unittest.TestCase):
         self.assertIn("session_missing", self.spec)
         self.assertIn("new_session_with_notice", self.spec)
 
+    def test_write_operation_payload_fields_table_and_fixture_shapes(self):
+        section_82 = _extract_section(self.ncp2, "### 8.2 Operations: `op.call` / `op.result`", r"^### 8\.3\b")
+        fields_section = _extract_section(section_82, "#### Write operation payload fields", r"^#### Retired mirror-sync write operations\b")
+        self.assertIn("operation_unconfirmed", fields_section)
+        expected_ids = {
+            "conversation.create": "conversationId",
+            "message.create": "messageId",
+            "message.update": "messageId",
+            "question.ask": "questionId",
+            "question.resolve": "questionId",
+            "interaction.create": "interactionId",
+            "approval.request": "approvalId",
+        }
+        documented = _extract_table_ops(fields_section)
+        for op, id_field in expected_ids.items():
+            self.assertIn(op, documented, f"{op} missing from NCP2.md §8.2 write payload fields table")
+            self.assertIn(f"`{id_field}`", fields_section, f"{id_field} missing for {op}")
+
+        sys.path.insert(0, str(ROOT))
+        import ncp2_fixture
+
+        hub = ncp2_fixture.ReferenceHub()
+        for op, id_field in expected_ids.items():
+            res = hub._execute_write_op_locked("tok", "agent-1", op, {"conversationId": "c1", "questionId": "q1", "messageId": "m1"})
+            self.assertIn(id_field, res, f"ReferenceHub result for {op} missing {id_field}")
+
 
 def _matches_session_recovery_schema(sr_schema: dict, instance) -> bool:
     if sr_schema.get("type") == "object" and not isinstance(instance, dict):

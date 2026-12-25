@@ -619,6 +619,30 @@ Everything else is an operation with a request and one result:
 Unknown `op`: `ok:false, code:"unknown_op"`. A Hub that has not implemented
 an op MUST return `code:"unavailable"`, never a fake success.
 
+#### Write operation payload fields
+
+Unless noted otherwise, `args` carries the path identifier(s) plus the
+corresponding NCP 1.x JSON request body, and `result` renames the primary
+resource `id` to a typed identifier and omits `null` fields. Large request
+fields marked as *diff-only* are returned only when the stored value differs
+from `args` (including an explicit `null` when the stored value is empty);
+hosts reconstruct the full NCP 1.x view from `args` when omitted.
+
+Errors return `error{code, message, retryable}` preserving NCP 1.x error
+codes. When the Hub cannot confirm whether a write committed, it returns
+`error{code:"operation_unconfirmed", retryable:true}` and the host MUST retry
+with the same `idempotencyKey`.
+
+| `op` | `args` | `result` |
+|---|---|---|
+| `conversation.create` | `title`, `clientConversationId?`, `projectId?` | `conversationId`, `agentId`, `title`, `projectId?`, `spaceId?`, `botId?`, `createdAt`, `updatedAt` |
+| `message.create` | `conversationId` + non-streaming NCP 1.x message body (rejects `streaming:true`; `stickerImage` returns `unavailable`) | `messageId`, `conversationId`, `revision`, `kind`, `label?`, `streaming`, `status`, `createdAt`, `updatedAt`, `attachments[{id,name,mimeType,size}]?`, `sticker?`, `detailsExpired?`; diff-only: `text`, `process`, `runtimeActivity` |
+| `message.update` | `messageId` + NCP 1.x message patch body | Same as `message.create` without `process` / `runtimeActivity` (diff-only: `text`); incremental delta updates return `messageId`, `revision`, `accepted`, `detailsExpired?` |
+| `question.ask` | `conversationId`, `clientRequestId`, `title`, `questions`, `matterId?` | `questionId`, `conversationId`, `title`, `status`, `createdAt`, `answerMessageId?`, `answers?`, `matterId?`, `humanRequest?`; diff-only: `questions` |
+| `question.resolve` | `questionId` (no extra fields allowed) | `questionId`, `conversationId`, `title`, `questions`, `status`, `createdAt`, `answerMessageId?`, `answers?`, `matterId?`, `humanRequest?` |
+| `interaction.create` | `conversationId`, `version`, `clientRequestId`, `epoch`, `kind`, `title`, `details`, `scope`, `note?`, `fields`, `actions`, `expiresAt` | `interactionId`, `conversationId`, `messageId`, `version`, `clientRequestId`, `epoch`, `kind`, `title`, `status`, `createdAt`, `expiresAt`, `response?`, `resolution?`; diff-only: `details`, `scope`, `note`, `fields`, `actions` |
+| `approval.request` | `instanceId`, `requestKey`, `approval` (see `typescript/contracts/coding.ts`) | `approvalId`, `status` |
+
 #### Retired mirror-sync write operations
 
 Under the NCP 2.0 minimal pointer contract, the Hub does not mirror full host
