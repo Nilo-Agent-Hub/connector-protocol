@@ -382,8 +382,8 @@ The host MUST record "started" locally before calling an external system.
 - `code`, `requeue`, and `safeToRetry` are optional fields for `outcome:"failed"`
   that classify whether the work was declined before any upstream execution:
   - `code` is a machine-readable failure or decline code (such as `requeue`,
-    `session_busy`, or `session_missing`), separate from human-readable
-    `reason`.
+    `session_busy`, `background_busy`, or `session_missing`), separate from
+    human-readable `reason`.
   - `requeue: true` states that the host declined the item before starting
     external work and asks the Hub to re-queue or retry it under Hub policy.
   - `safeToRetry` explicitly states whether automatic retry is safe: `true`
@@ -536,6 +536,7 @@ never written to durable storage except as an online/offline transition.
 | `runtime` | `POST /runtime/report` | runtime version, capabilities, model, quota |
 | `coding.host` | `POST /coding/connect`, `/codex/connect` | ephemeral host facts (not durable session mirrors) |
 | `activity:<conversationId>` | running, waiting, tool and thinking indicators | `{state, detail?}` |
+| `background:<conversationId>` | (new in NCP 2.0) | active background tasks orthogonal to `activity:<conversationId>` (in-memory only) |
 | `binding:<bindingId>` | `POST /native/bindings/{id}/state` | ephemeral binding observation (not durable mirror state) |
 | `interactions` | `POST /interactions/session` | interaction surface readiness |
 
@@ -548,7 +549,124 @@ Rules:
 - On a new session, the host sends the full current state once after
   `welcome`.
 - The Hub drops all state of a host 30 s after its session dies.
-  `state.clear{agentId, key}` removes one key explicitly.
+  `state.clear{agentId, key}` removes one key explicitly. `agent.detach`
+  clears all volatile state for the detached agent immediately.
+
+### 7.1 Background task state and independent stop controls
+
+Foreground turn progress (`activity:<conversationId>`) and topic background
+tasks (`background:<conversationId>`) are modeled as orthogonal volatile
+state keys:
+
+- Clearing `activity:<conversationId>` when a foreground turn finishes MUST
+  NOT clear `background:<conversationId>`.
+- Clearing `background:<conversationId>` via `state.clear` when active
+  background tasks drop to zero MUST NOT affect `activity:<conversationId>`.
+- `background:<conversationId>` is strictly in-memory (zero durable writes),
+  dropped after the 30 s disconnect grace period (or immediately on
+  `agent.detach`), and replayed once after `welcome` on reconnect.
+
+#### `background:<conversationId>` payload shape and bounds
+
+The suffix `<conversationId>` MUST be a valid UUID. The encoded JSON value
+MUST NOT exceed 16 KiB and `tasks` MUST contain between 1 and 20 entries
+ordered by `startedAt` ascending. Violations are rejected with `bad_frame`.
+When no active background tasks remain, the host MUST send
+`state.clear{agentId, key:"background:<conversationId>"}` rather than
+`count: 0`.
+
+```json
+{
+  "count": 2,
+  "overflowCount": 0,
+  "lastActiveAt": "2026-12-25T02:18:40Z",
+  "tasks": [
+    {
+      "id": "bg_01jfk9",
+      "label": "Run unit tests",
+      "source": "shell",
+      "startedAt": "2026-12-25T02:10:02Z",
+      "lastActiveAt": "2026-12-25T02:18:40Z",
+      "cancellable": true,
+      "statusText": "running test suite"
+    }
+  ]
+}
+```
+
+| Field | Type | Required | Constraints |
+|---|---|---|---|
+| `count` | integer | yes | Active non-ambient background task count (`>= 1`). |
+| `overflowCount` | integer | no | Number of active tasks omitted beyond the 20-item display cap (default `0`, `>= 0`). |
+| `lastActiveAt` | RFC 3339 string | yes | Most recent activity timestamp across active background tasks. |
+| `tasks` | array | yes | 1–20 entries ordered by `startedAt` ascending. |
+| `tasks[].id` | string | yes | Stable session-scoped task identifier (1–128 bytes visible ASCII `0x21`–`0x7E`), referenced by stop control actions. |
+| `tasks[].label` | string | yes | Short human-readable sanitized label (1–120 characters; MUST NOT contain credentials, secrets, or sensitive arguments). |
+| `tasks[].source` | enum string | yes | One of `shell`, `subagent`, `mcp`, `workflow`, `other`. |
+| `tasks[].startedAt` | RFC 3339 string | yes | Task start timestamp. |
+| `tasks[].lastActiveAt` | RFC 3339 string | yes | Last observed output, progress, or liveness timestamp. |
+| `tasks[].cancellable` | boolean | yes | Whether the host can safely stop this individual task; MUST be `false` when per-task stop is unavailable. |
+| `tasks[].statusText` | string | no | Optional single-line status summary (at most 120 characters; no CR/LF; never raw logs). |
+
+Throttling follows the change-only rule of section 7: report membership or
+`cancellable` changes immediately; coalesce pure `lastActiveAt` /
+`statusText` updates to at most once every 20 s; do not re-send unchanged
+values solely to refresh timestamps.
+
+#### Capability negotiation and `background_busy` queueing
+
+Hosts advertise background-task support in their `runtime` / `coding.host`
+capabilities:
+
+- `backgroundTasks` (boolean): host emits `background:<conversationId>` state
+  (only after the Hub negotiates support, so older Hubs do not receive
+  unknown keys).
+- `stopBackgroundTask` (boolean): host accepts the independent background
+  stop actions below.
+- `backgroundConcurrentInput` (boolean, default `false`): whether the host
+  accepts a new foreground turn while background tasks are still running and
+  the foreground is idle.
+  - When `true`, new user messages, delegation results, and scheduled wakeups
+    may start a new foreground turn immediately while background tasks
+    continue.
+  - When `false`, the Hub may queue incoming work directly while
+    `background:<conversationId>` is active without issuing a doomed
+    `work.offer`. If a race still delivers a `work.offer`, the host MUST
+    decline it with
+    `work.settle{outcome:"failed", code:"background_busy", requeue:true, safeToRetry:true}`
+    so the Hub converges it into an explicit queued state and dispatches it
+    on `state.clear("background:<conversationId>")` or after all background
+    tasks finish, rather than polling in a silent retry loop.
+- `perTaskStopAffordance` (boolean, default `false`): declares that the host
+  can stop individual background tasks independently of foreground
+  `interrupt`. When `true`, `coding.action` `kind:"interrupt"` cancels only
+  the foreground turn and leaves background tasks running. When `false`
+  (including older hosts), foreground `interrupt` remains fail-closed.
+
+#### Independent background stop control actions
+
+Two `coding.action` kinds on the `control` channel manage background tasks
+independently of any foreground turn:
+
+| `kind` | Payload | Scope | Queue `hold` |
+|---|---|---|---|
+| `stop_background_task` | `{taskId}` | Stops only the named `taskId`; does not cancel an active foreground turn or other background tasks. | No |
+| `stop_all_background_tasks` | `{taskIds?}` | Stops all `cancellable:true` background tasks for the topic (optionally scoped to `taskIds`); does not cancel an active foreground turn. | No |
+
+Rules:
+
+- Neither action requires an active foreground `turnId`; both are valid while
+  the topic's foreground state is `idle`.
+- **Idempotent convergence (`task_finished`)**: if the target task has
+  already completed or is no longer present, the host settles with
+  `task_finished` (or `task_not_found`); the Hub converges the action as
+  succeeded and clears any stale in-memory entry for that `taskId` rather
+  than surfacing a failure or leaving a zombie entry.
+- **Non-cancellable tasks**: attempting to stop a task with
+  `cancellable:false` is refused with `task_not_cancellable`.
+- **Disconnect uncertainty**: if the session drops after dispatch before a
+  result arrives, the action stays `uncertain` and MUST NOT be automatically
+  re-dispatched.
 
 ## 8. Messages, operations and reads
 

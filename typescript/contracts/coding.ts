@@ -49,10 +49,33 @@ export interface CodingApproval {
   status: 'pending' | 'submitted' | 'resolved' | 'expired';
   createdAt: string;
 }
+export type BackgroundTaskSource = 'shell' | 'subagent' | 'mcp' | 'workflow' | 'other';
+export interface BackgroundTaskEntry {
+  id: string;
+  label: string;
+  source: BackgroundTaskSource;
+  startedAt: string;
+  lastActiveAt: string;
+  cancellable: boolean;
+  statusText?: string;
+}
+export interface BackgroundTasksState {
+  count: number;
+  overflowCount?: number;
+  lastActiveAt: string;
+  tasks: BackgroundTaskEntry[];
+}
 export interface CodingAction {
   id: string; conversationId: string; instanceId: string;
-  kind: 'interrupt' | 'approval';
-  payload: { turnId?: string; approvalId?: string; decision?: string; answers?: Record<string, string[]> };
+  kind: 'interrupt' | 'approval' | 'stop_background_task' | 'stop_all_background_tasks';
+  payload: {
+    turnId?: string;
+    approvalId?: string;
+    decision?: string;
+    answers?: Record<string, string[]>;
+    taskId?: string;
+    taskIds?: string[];
+  };
   status: 'pending' | 'running' | 'succeeded' | 'failed' | 'uncertain';
   error: string | null;
 }
