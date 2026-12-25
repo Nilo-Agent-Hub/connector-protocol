@@ -334,6 +334,145 @@ class Ncp2SpecPointerContractTests(unittest.TestCase):
             self.assertEqual(resp["frames"][0]["payload"]["code"], "bad_frame", f"unexpected code for {extra}")
             self.assertNotIn(mid_bad, hub.messages)
 
+    def test_background_task_state_and_independent_stop_contract(self):
+        section_7 = re.sub(r"\s+", " ", _extract_section(self.ncp2, "## 7. State (not durable)", r"^## 8\b"))
+        for required_token in (
+            "background:<conversationId>",
+            "activity:<conversationId>",
+            "30 s",
+            "welcome",
+            "16 KiB",
+            "overflowCount",
+            "startedAt",
+            "lastActiveAt",
+            "cancellable",
+            "statusText",
+            "backgroundTasks",
+            "stopBackgroundTask",
+            "backgroundConcurrentInput",
+            "perTaskStopAffordance",
+            "background_busy",
+            "stop_background_task",
+            "stop_all_background_tasks",
+            "task_finished",
+            "task_not_cancellable",
+        ):
+            self.assertIn(required_token, section_7, f"NCP2.md §7 missing {required_token}")
+
+        section_53 = re.sub(r"\s+", " ", _extract_section(self.ncp2, "### 5.3 Frames", r"^### 5\.4\b"))
+        self.assertIn("background_busy", section_53)
+
+        sys.path.insert(0, str(ROOT))
+        import ncp2_fixture
+
+        hub = ncp2_fixture.ReferenceHub()
+        cred = hub.register_host("fixture-tok")
+        hub.register_agent(cred, "agent-1")
+
+        def send(session_header, frames):
+            status, body, _headers, _drop = hub.handle_upstream_post(cred, session_header, {"frames": frames})
+            self.assertEqual(status, 200)
+            return body
+
+        hello_res = send(
+            None,
+            [
+                ncp2_fixture.make_frame(
+                    "hello",
+                    1,
+                    0,
+                    {
+                        "hostId": "host-1",
+                        "hostKind": "core",
+                        "agents": [
+                            {
+                                "agentId": "agent-1",
+                                "declaration": ncp2_fixture.sample_declaration(),
+                                "config": {},
+                                "credits": {"delivery": 4, "control": 4, "runtime": 4, "interaction": 4},
+                                "unsettled": [],
+                            }
+                        ],
+                    },
+                )
+            ],
+        )
+        session_id = hello_res["frames"][0]["payload"]["sessionId"]
+        conv_id = "01950000-0000-7000-8000-000000000002"
+        bg_key = f"background:{conv_id}"
+        act_key = f"activity:{conv_id}"
+
+        valid_bg = {
+            "count": 1,
+            "overflowCount": 0,
+            "lastActiveAt": "2026-12-25T02:18:40Z",
+            "tasks": [
+                {
+                    "id": "bg_task_1",
+                    "label": "Run unit tests",
+                    "source": "shell",
+                    "startedAt": "2026-12-25T02:10:02Z",
+                    "lastActiveAt": "2026-12-25T02:18:40Z",
+                    "cancellable": True,
+                    "statusText": "running tests",
+                }
+            ],
+        }
+
+        writes_before = hub.durable_writes
+        # Set both foreground activity and background state; verify zero durable writes.
+        r1 = send(
+            session_id,
+            [
+                ncp2_fixture.make_frame("state.set", 2, 0, {"key": act_key, "rev": 1, "value": {"state": "running"}}, agent_id="agent-1"),
+                ncp2_fixture.make_frame("state.set", 3, 0, {"key": bg_key, "rev": 1, "value": valid_bg}, agent_id="agent-1"),
+            ],
+        )
+        self.assertEqual(r1["frames"], [])
+        self.assertEqual(hub.durable_writes, writes_before)
+        self.assertIn(("agent-1", act_key), hub.states)
+        self.assertIn(("agent-1", bg_key), hub.states)
+
+        # Clearing foreground activity leaves background state intact.
+        r2 = send(
+            session_id,
+            [ncp2_fixture.make_frame("state.clear", 4, 0, {"key": act_key}, agent_id="agent-1")],
+        )
+        self.assertEqual(r2["frames"], [])
+        self.assertNotIn(("agent-1", act_key), hub.states)
+        self.assertIn(("agent-1", bg_key), hub.states)
+
+        # Invalid background state payloads are rejected with bad_frame.
+        bad_cases = [
+            ("background:not-a-uuid", valid_bg),
+            (bg_key, {**valid_bg, "count": 0}),
+            (bg_key, {**valid_bg, "tasks": []}),
+            (bg_key, {**valid_bg, "tasks": [{**valid_bg["tasks"][0], "source": "unknown"}]}),
+            (bg_key, {**valid_bg, "tasks": [{**valid_bg["tasks"][0], "id": "bad id with spaces"}]}),
+            (bg_key, {**valid_bg, "tasks": [{**valid_bg["tasks"][0], "cancellable": "yes"}]}),
+            (bg_key, {**valid_bg, "tasks": [{**valid_bg["tasks"][0], "statusText": "line1\nline2"}]}),
+            (bg_key, {**valid_bg, "tasks": [{**valid_bg["tasks"][0], "id": f"t{i}"} for i in range(21)]}),
+        ]
+        seq = 5
+        for key, bad_val in bad_cases:
+            resp = send(
+                session_id,
+                [ncp2_fixture.make_frame("state.set", seq, 0, {"key": key, "rev": seq, "value": bad_val}, agent_id="agent-1")],
+            )
+            seq += 1
+            self.assertEqual(len(resp["frames"]), 1, f"expected bad_frame for {key}/{bad_val}")
+            self.assertEqual(resp["frames"][0]["payload"]["code"], "bad_frame")
+
+        # Valid background state stays untouched and agent.detach clears volatile state immediately.
+        self.assertEqual(hub.states[("agent-1", bg_key)]["value"]["count"], 1)
+        r_detach = send(
+            session_id,
+            [ncp2_fixture.make_frame("agent.detach", seq, 0, {"agentId": "agent-1"}, agent_id="agent-1")],
+        )
+        self.assertEqual(r_detach["frames"], [])
+        self.assertNotIn(("agent-1", bg_key), hub.states)
+        self.assertEqual(hub.durable_writes, writes_before)
+
 
 def _matches_session_recovery_schema(sr_schema: dict, instance) -> bool:
     if sr_schema.get("type") == "object" and not isinstance(instance, dict):

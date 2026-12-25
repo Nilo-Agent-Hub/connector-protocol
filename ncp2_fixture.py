@@ -196,10 +196,67 @@ def _canonical_json(value: Any) -> str:
 _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+_BACKGROUND_TASK_SOURCES = frozenset({"shell", "subagent", "mcp", "workflow", "other"})
+_BACKGROUND_STATE_MAX_BYTES = 16 * 1024
+_BACKGROUND_STATE_MAX_TASKS = 20
 
 
 def _is_valid_uuid(value: Any) -> bool:
     return isinstance(value, str) and bool(_UUID_RE.match(value))
+
+
+def _is_valid_rfc3339(value: Any) -> bool:
+    if not isinstance(value, str) or not value or "T" not in value:
+        return False
+    candidate = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        dt = datetime.datetime.fromisoformat(candidate)
+    except ValueError:
+        return False
+    return dt.tzinfo is not None
+
+
+def _is_visible_ascii(value: str) -> bool:
+    return all(0x21 <= ord(ch) <= 0x7E for ch in value)
+
+
+def _validate_background_state_value(key: str, value: Any) -> bool:
+    conv_id = key[len("background:"):]
+    if not _is_valid_uuid(conv_id) or not isinstance(value, dict):
+        return False
+    if len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > _BACKGROUND_STATE_MAX_BYTES:
+        return False
+    count = value.get("count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        return False
+    overflow = value.get("overflowCount", 0)
+    if isinstance(overflow, bool) or not isinstance(overflow, int) or overflow < 0:
+        return False
+    if not _is_valid_rfc3339(value.get("lastActiveAt")):
+        return False
+    tasks = value.get("tasks")
+    if not isinstance(tasks, list) or not (1 <= len(tasks) <= _BACKGROUND_STATE_MAX_TASKS):
+        return False
+    for item in tasks:
+        if not isinstance(item, dict):
+            return False
+        tid = item.get("id")
+        if not isinstance(tid, str) or not (1 <= len(tid.encode("utf-8")) <= 128) or not _is_visible_ascii(tid):
+            return False
+        label = item.get("label")
+        if not isinstance(label, str) or not (1 <= len(label) <= 120) or not label.strip():
+            return False
+        if item.get("source") not in _BACKGROUND_TASK_SOURCES:
+            return False
+        if not _is_valid_rfc3339(item.get("startedAt")) or not _is_valid_rfc3339(item.get("lastActiveAt")):
+            return False
+        if not isinstance(item.get("cancellable"), bool):
+            return False
+        if "statusText" in item and item["statusText"] is not None:
+            st = item["statusText"]
+            if not isinstance(st, str) or len(st) > 120 or "\n" in st or "\r" in st:
+                return False
+    return True
 
 
 def _canonical_settlement_content(payload: Dict[str, Any]) -> Tuple[Any, ...]:
@@ -1029,6 +1086,9 @@ class ReferenceHub:
             if target_aid in sess["accepted_agents"]:
                 sess["accepted_agents"].remove(target_aid)
             sess["credits"].pop(target_aid, None)
+            if target_aid is not None:
+                for state_key in [k for k in self.states if k[0] == target_aid]:
+                    self.states.pop(state_key, None)
             return [], False
 
         if ftype == "telemetry":
@@ -1137,6 +1197,8 @@ class ReferenceHub:
             key = payload.get("key")
             rev = payload.get("rev")
             if not isinstance(key, str) or not isinstance(rev, int) or rev < 1 or "value" not in payload:
+                return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+            if key.startswith("background:") and not _validate_background_state_value(key, payload["value"]):
                 return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
             state_key = (aid, key)
             prev = self.states.get(state_key)
