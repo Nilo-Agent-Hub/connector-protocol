@@ -138,6 +138,202 @@ class Ncp2SpecPointerContractTests(unittest.TestCase):
             res = hub._execute_write_op_locked(cred, "agent-1", op, sample_args)
             self.assertIn(id_field, res, f"ReferenceHub result for {op} missing {id_field}")
 
+    def test_message_commit_optional_work_correlation_contract(self):
+        section_81 = re.sub(r"\s+", " ", _extract_section(self.ncp2, "### 8.1 Streaming output", r"^### 8\.2\b"))
+        self.assertIn("workId", section_81)
+        self.assertIn("claimKey", section_81)
+        self.assertIn("bad_frame", section_81)
+        self.assertIn("byte-for-byte compatible", section_81)
+
+        sys.path.insert(0, str(ROOT))
+        import ncp2_fixture
+
+        hub = ncp2_fixture.ReferenceHub()
+        cred = hub.register_host("fixture-tok")
+        hub.register_agent(cred, "agent-1")
+
+        def send(session_header, frames):
+            status, body, _headers, _drop = hub.handle_upstream_post(cred, session_header, {"frames": frames})
+            self.assertEqual(status, 200)
+            return body
+
+        hello_res = send(
+            None,
+            [
+                ncp2_fixture.make_frame(
+                    "hello",
+                    1,
+                    0,
+                    {
+                        "hostId": "host-1",
+                        "hostKind": "core",
+                        "agents": [
+                            {
+                                "agentId": "agent-1",
+                                "declaration": ncp2_fixture.sample_declaration(),
+                                "config": {},
+                                "credits": {"delivery": 4, "control": 4, "runtime": 4, "interaction": 4},
+                                "unsettled": [],
+                            }
+                        ],
+                    },
+                )
+            ],
+        )
+        session_id = hello_res["frames"][0]["payload"]["sessionId"]
+        conv_id = "01950000-0000-7000-8000-000000000001"
+        work_id = "11111111-1111-4111-8111-111111111111"
+        claim_key = "22222222-2222-4222-8222-222222222222"
+        other_claim_key = "33333333-3333-4333-8333-333333333333"
+
+        # 1. Omitting both workId and claimKey stays backward compatible.
+        mid_legacy = ncp2_fixture.make_uuid7()
+        r1 = send(
+            session_id,
+            [
+                ncp2_fixture.make_frame(
+                    "message.commit",
+                    2,
+                    0,
+                    {
+                        "messageId": mid_legacy,
+                        "conversationId": conv_id,
+                        "revision": 1,
+                        "final": True,
+                        "body": {"text": "legacy commit"},
+                    },
+                    agent_id="agent-1",
+                )
+            ],
+        )
+        self.assertEqual(r1["frames"], [])
+        self.assertTrue(hub.messages[mid_legacy]["final"])
+
+        # 2. Valid workId + claimKey persists, idempotent replay adds no durable writes,
+        # and conflicting claimKey on the same revision returns conflict.
+        mid_corr = ncp2_fixture.make_uuid7()
+        before_writes = hub.durable_writes
+        r2 = send(
+            session_id,
+            [
+                ncp2_fixture.make_frame(
+                    "message.commit",
+                    3,
+                    0,
+                    {
+                        "messageId": mid_corr,
+                        "conversationId": conv_id,
+                        "revision": 1,
+                        "final": True,
+                        "workId": work_id,
+                        "claimKey": claim_key,
+                        "body": {"text": "late correlated commit"},
+                    },
+                    agent_id="agent-1",
+                )
+            ],
+        )
+        self.assertEqual(r2["frames"], [])
+        self.assertEqual(hub.durable_writes, before_writes + 1)
+        self.assertEqual(hub.messages[mid_corr]["revisions"][1]["workId"], work_id)
+        self.assertEqual(hub.messages[mid_corr]["revisions"][1]["claimKey"], claim_key)
+
+        r2_replay = send(
+            session_id,
+            [
+                ncp2_fixture.make_frame(
+                    "message.commit",
+                    4,
+                    0,
+                    {
+                        "messageId": mid_corr,
+                        "conversationId": conv_id,
+                        "revision": 1,
+                        "final": True,
+                        "workId": work_id,
+                        "claimKey": claim_key,
+                        "body": {"text": "late correlated commit"},
+                    },
+                    agent_id="agent-1",
+                )
+            ],
+        )
+        self.assertEqual(r2_replay["frames"], [])
+        self.assertEqual(hub.durable_writes, before_writes + 1)
+
+        r2_conflict = send(
+            session_id,
+            [
+                ncp2_fixture.make_frame(
+                    "message.commit",
+                    5,
+                    0,
+                    {
+                        "messageId": mid_corr,
+                        "conversationId": conv_id,
+                        "revision": 1,
+                        "final": True,
+                        "workId": work_id,
+                        "claimKey": other_claim_key,
+                        "body": {"text": "late correlated commit"},
+                    },
+                    agent_id="agent-1",
+                )
+            ],
+        )
+        self.assertEqual(len(r2_conflict["frames"]), 1)
+        self.assertEqual(r2_conflict["frames"][0]["payload"]["code"], "conflict")
+
+        # 3. Valid workId alone (without claimKey) is accepted.
+        mid_work_only = ncp2_fixture.make_uuid7()
+        r3 = send(
+            session_id,
+            [
+                ncp2_fixture.make_frame(
+                    "message.commit",
+                    6,
+                    0,
+                    {
+                        "messageId": mid_work_only,
+                        "conversationId": conv_id,
+                        "revision": 1,
+                        "final": False,
+                        "workId": work_id,
+                        "body": {"text": "partial"},
+                    },
+                    agent_id="agent-1",
+                )
+            ],
+        )
+        self.assertEqual(r3["frames"], [])
+
+        # 4. claimKey without workId or malformed UUIDs are rejected with bad_frame.
+        bad_payloads = [
+            {"claimKey": claim_key},
+            {"workId": "not-a-uuid"},
+            {"workId": work_id, "claimKey": "not-a-uuid"},
+            {"workId": 123},
+        ]
+        seq = 7
+        for extra in bad_payloads:
+            mid_bad = ncp2_fixture.make_uuid7()
+            payload = {
+                "messageId": mid_bad,
+                "conversationId": conv_id,
+                "revision": 1,
+                "final": True,
+                "body": {"text": "invalid"},
+                **extra,
+            }
+            resp = send(
+                session_id,
+                [ncp2_fixture.make_frame("message.commit", seq, 0, payload, agent_id="agent-1")],
+            )
+            seq += 1
+            self.assertEqual(len(resp["frames"]), 1, f"expected bad_frame for {extra}")
+            self.assertEqual(resp["frames"][0]["payload"]["code"], "bad_frame", f"unexpected code for {extra}")
+            self.assertNotIn(mid_bad, hub.messages)
+
 
 def _matches_session_recovery_schema(sr_schema: dict, instance) -> bool:
     if sr_schema.get("type") == "object" and not isinstance(instance, dict):

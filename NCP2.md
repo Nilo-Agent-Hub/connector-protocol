@@ -556,7 +556,7 @@ Rules:
 
 - **`draft.delta{messageId, conversationId, offset, text}`**: append-only
   text, not durable. The Hub forwards it to devices.
-- **`message.commit{messageId, conversationId, revision, final, body}`**:
+- **`message.commit{messageId, conversationId, revision, final, body, workId?, claimKey?}`**:
   the durable version. `body` may include optional `attachmentIds` and
   write-once `attachmentArtifacts` metadata (see
   [INTERACTIVE_APPS.md](INTERACTIVE_APPS.md)); identical replays are idempotent
@@ -566,6 +566,21 @@ Rules:
   - at least 16 KiB of uncommitted text;
   - a segment or tool boundary;
   - the end of the turn (`final:true`).
+
+  Optional top-level UUID correlation fields `workId` and `claimKey` link a
+  commit (in particular a delayed `final:true` commit) back to the originating
+  work dispatch so the Hub can distinguish a late completion of an earlier turn
+  from an unconfirmed dispatch of the current turn:
+  - `workId` (optional UUID): the `workId` of the originating dispatch.
+  - `claimKey` (optional UUID): the `claimKey` of the originating dispatch.
+    If `claimKey` is provided, `workId` MUST also be provided; sending
+    `claimKey` without `workId`, or sending a malformed UUID in either field,
+    is rejected with `bad_frame`.
+  - Omitting both `workId` and `claimKey` is byte-for-byte compatible with
+    earlier peers.
+  - Replay identity for `(messageId, revision)` covers `workId` and `claimKey`
+    when present: an identical replay is idempotent, and a conflicting
+    correlation value on an existing revision returns `conflict`.
 
 `(messageId, revision)` is the idempotency key. The Hub MUST NOT show a
 message as complete unless the final revision is committed. The host
