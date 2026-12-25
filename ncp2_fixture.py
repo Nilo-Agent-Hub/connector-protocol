@@ -1305,9 +1305,67 @@ class ReferenceHub:
             }
         if op_name == "approval.request":
             return {"approvalId": str(uuid.uuid4()), "status": "pending"}
+        if op_name == "notification.create":
+            return {
+                "notificationId": str(uuid.uuid4()),
+                "source": "agent",
+                "title": args.get("title", ""),
+                "priority": args.get("priority", "normal"),
+                "category": args.get("category", "info"),
+            }
+        if op_name == "automation.create":
+            return {
+                "automationId": str(uuid.uuid4()),
+                "conversationId": args.get("conversationId", ""),
+                "state": "active",
+            }
+        if op_name == "automation.cancel":
+            return {
+                "automationId": args.get("automationId", str(uuid.uuid4())),
+                "state": "ended",
+                "instruction": "",
+            }
+        if op_name == "delegation.create":
+            return {
+                "delegationId": str(uuid.uuid4()),
+                "callerConversationId": args.get("callerConversationId", ""),
+                "state": "submitted",
+            }
+        if op_name == "delegation.cancel":
+            return {
+                "delegationId": args.get("delegationId", str(uuid.uuid4())),
+                "state": "canceled",
+                "brief": {"goal": ""},
+            }
+        if op_name == "delegation.answer":
+            return {
+                "questionId": args.get("questionId", str(uuid.uuid4())),
+                "status": "submitted",
+            }
         if op_name == "profile.update":
             new_ver = self.update_config(agent_id, "profile", copy.deepcopy(args))
-            return {"updated": True, "version": new_ver}
+            return {"agentId": agent_id, "updated": True, "version": new_ver}
+        if op_name == "native.created":
+            return {
+                "bindingId": str(uuid.uuid4()),
+                "conversationId": args.get("conversationId", ""),
+                "sessionRef": args.get("sessionRef", ""),
+                "state": "pending",
+            }
+        if op_name == "capability.host_key":
+            return {
+                "resourceId": args.get("resourceId", str(uuid.uuid4())),
+                "hostKeyState": "unconfirmed",
+            }
+        if op_name == "file.attach":
+            return {
+                "attachmentId": str(uuid.uuid4()),
+                "name": args.get("name", ""),
+                "mimeType": "application/octet-stream",
+                "size": args.get("size", 0),
+                "source": "remote",
+                "agentOnline": True,
+            }
         return {"id": str(uuid.uuid4()), "op": op_name}
 
 
