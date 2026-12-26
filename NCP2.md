@@ -237,11 +237,17 @@ own credential and never take over each other.
 ```json
 {"type":"welcome","payload":{
   "sessionId":"<uuid>","sessionEpoch":9,"maxFrameBytes":1048576,
+  "features":["uploads.v2"],
   "agents":[{"agentId":"<uuid>","accepted":true},
             {"agentId":"<uuid>","accepted":false,"code":"token_revoked"}],
   "reconcile":[{"workId":"<uuid>","claimKey":"…","verdict":"continue|cancel|settled|permit"}]
 }}
 ```
+
+`features` (optional string array) lists negotiated optional Hub capabilities
+for this session (for example `"uploads.v2"` for section 8.4 data-plane
+uploads). Hosts MUST ignore unknown feature names and fall back when a
+feature is absent.
 
 `reconcile` verdicts:
 
@@ -819,8 +825,25 @@ whose result must survive a restart is a work item, not an RPC.
 
 Bytes never travel inside frames:
 
-- **Upload:** `POST /api/v2/machine/uploads` (streamed body, bearer auth)
-  returns `{uploadId}`. A later write op references the `uploadId`.
+- **Upload:** `POST /api/v2/machine/uploads` (streamed body, machine bearer
+  auth, advertised via `welcome.features` entry `"uploads.v2"`):
+  - Required request headers: `Authorization: Bearer <machine credential>`,
+    `X-Nilo-Agent-Id: <uuid>`, `Content-Type: <mime>`.
+  - Filename: `X-Nilo-Filename` (raw filename or RFC 5987 `UTF-8''<encoded>`)
+    for streamed byte bodies (`application/octet-stream` or specific media
+    type); `multipart/form-data` with a single `file` part is also accepted
+    for transition compatibility.
+  - Optional idempotency header: `Idempotency-Key: <uuid>`. Within the
+    retention window, repeating the same key and identical byte SHA-256 for
+    the same agent returns the original upload record without storing a
+    duplicate; reusing a key with different bytes fails with `409`
+    (`idempotency_conflict`).
+  - Response (`201 Created`, `Cache-Control: no-store`):
+    `{"uploadId":"<uuid>","attachmentId":"<uuid>","name":"…","mimeType":"…","size":123,"sha256":"<64-hex>","url":"…"}`.
+    A later write op or message commit references the returned `attachmentId`.
+  - Error statuses: `400` (`validation_error`), `401` (`machine_unauthenticated`),
+    `403` (`agent_unavailable`), `409` (`idempotency_conflict` / `expired`),
+    `413` (`file_too_large`).
 - **Download** for a `file.transfer` work item: the offer carries a
   short-lived download path; the host fetches it with bearer auth.
 - Upload and download size limits come from the `capabilities` document.
