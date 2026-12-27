@@ -116,7 +116,7 @@ upstream batch in `seq` order, and each frame ends in one of three ways:
 | Outcome | Codes | Hub | Host |
 |---|---|---|---|
 | Applied | | Included in `ack`. | Drops the frame. |
-| Rejected permanently | `unknown_type`, `bad_frame`, `too_large`, `agent_unavailable` | Counts the frame as processed, includes it in `ack`, returns `error{code, refSeq}` inline and goes on with the next frame. | Drops the frame and records the reason locally. It MUST NOT resend the same frame. |
+| Rejected permanently | `unknown_type`, `bad_frame`, `too_large`, `agent_unavailable`; for a rich `message.commit` also the codes in section 8.1 | Counts the frame as processed, includes it in `ack`, returns `error{code, refSeq}` inline and goes on with the next frame. | Drops the frame and records the reason locally. It MUST NOT resend the same frame. |
 | Deferred | `rate_limited`, `unavailable` | Stops at this frame. `ack` is the frame's `seq` minus one. Returns `error{code, refSeq, retryAfterMs}` inline. | Resends from this frame after `retryAfterMs`. |
 
 A whole-batch HTTP 429 is a deferral of the first frame; the host waits for
@@ -706,6 +706,42 @@ Rules:
     when present: an identical replay is idempotent, and a conflicting
     correlation value on an existing revision returns `conflict`.
 
+  The optional top-level string `clientMessageId` is the connector's own key
+  for the message. The Hub keeps it so that a later question or approval that
+  names the key finds this message. It is not part of the replay identity.
+
+  **Rich fields.** A Hub that lists `"commit.rich.v1"` in `welcome.features`
+  also accepts these optional members of an object `body`:
+
+  | Field | Meaning |
+  |---|---|
+  | `kind` | `chat`, `activity` or `system` |
+  | `label` | Short title, at most 80 UTF-16 code units |
+  | `proactive` | The message was not asked for. Read on the first revision only. |
+  | `process` | State of the run the message reports on |
+  | `runtimeActivity` | State of one tool, task or request; needs `kind:"activity"` |
+
+  - Without the feature a host MUST NOT send these fields. It uses the message
+    publish and update interface for such messages.
+  - An absent field keeps its stored value. `label:null` clears the label.
+    `null` in `process` or `runtimeActivity` means absent.
+  - A host SHOULD send the latest value of every rich field with each commit,
+    so that a skipped revision loses nothing. It MUST commit when one of these
+    fields changes.
+  - The replay identity covers the rich fields.
+  - Once a `process` has ended, a commit with a different `process` for the
+    same message is acknowledged and ignored. Repeating the ended `process`
+    unchanged does not block newer text.
+  - A final commit of kind `activity` or `system` does not answer the turn. The
+    host SHOULD omit `workId` and `claimKey` on such messages.
+  - `process` and `runtimeActivity` require the `channel.metadata` capability.
+
+  A commit with rich fields may be rejected permanently with one of the codes
+  `conflict`, `artifact_conflict`, `attachment_unavailable` or
+  `capability_denied`, besides those of section 3.4. The Hub reports the same
+  refusals of a commit without rich fields as `bad_frame`, because earlier
+  hosts do not know these codes.
+
 `(messageId, revision)` is the idempotency key. The Hub MUST NOT show a
 message as complete unless the final revision is committed. The host
 allocates `messageId` (UUIDv7) before the first delta, so a retry cannot
@@ -856,7 +892,8 @@ Bytes never travel inside frames:
   error. `refSeq` is the upstream `seq` of the frame it is about.
   Codes: `unknown_type`, `bad_frame`, `stale_session`, `agent_unavailable`,
   `rate_limited` (with `retryAfterMs`), `too_large`, `unavailable`. Section
-  3.4 says which are permanent and which are deferrals.
+  3.4 says which are permanent and which are deferrals. Section 8.1 adds
+  codes for a rich `message.commit`.
 - A Hub that is overloaded answers upstream POSTs with 429 and
   `Retry-After`. `work.receipt` and `work.settle` are exempt from per-tenant
   write throttling.

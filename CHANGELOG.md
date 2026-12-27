@@ -4,6 +4,8 @@
 
 The optional notify tool accepts grouped updates, summaries, categories, HTTPS links and two additional priorities after feature negotiation. The existing manifest and legacy calls are unchanged.
 
+NCP 2 `message.commit` accepts optional rich body fields (`kind`, `label`, `proactive`, `process`, `runtimeActivity`) when the Hub lists `commit.rich.v1`, and an optional `clientMessageId`. Plain commits are unchanged.
+
 ## 1.4.0
 
 Adds write-once interactive artifact metadata (`attachmentArtifacts` on message bind/commit operations, extended `agent_hub_present_files` fields `appId`/`summary`/`assets`/`capabilities`, and read-only `Attachment` metadata) plus the public `nilo.app/v1` runtime bridge contract aligned with MCP Apps (`io.modelcontextprotocol/ui`). Existing NCP 1.0–1.3 manifests and message payloads remain valid.
