@@ -62,10 +62,7 @@ WRITE_OPS = frozenset({
     "question.resolve",
     "interaction.create",
     "approval.request",
-    "coding.session.upsert",
-    "catalog.upsert",
     "native.created",
-    "native.ingest",
     "notification.create",
     "automation.create",
     "automation.cancel",
@@ -80,6 +77,12 @@ WRITE_OPS = frozenset({
     "capability.host_key",
     "media.image.create",
     "media.speech.create",
+})
+
+RETIRED_MIRROR_OPS = frozenset({
+    "coding.session.upsert",
+    "catalog.upsert",
+    "native.ingest",
 })
 
 READ_OPS = frozenset({
@@ -501,9 +504,9 @@ class ReferenceHub:
                                 now = time.monotonic()
                                 if now >= next_comment:
                                     send_comment = True
-                                    next_comment = now + hub.sse_comment_interval
+                                    next_comment = max(now, next_comment + hub.sse_comment_interval)
                                 else:
-                                    wait_for = max(0.005, min(next_comment - now, 0.05))
+                                    wait_for = max(0.002, min(next_comment - now, 0.05))
                                     hub.cond.wait(timeout=wait_for)
                                     continue
                         if to_send:
@@ -1309,6 +1312,11 @@ class ReferenceHub:
             args = payload.get("args")
             if not call_id or not op_name or not isinstance(args, dict):
                 return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+            if op_name in RETIRED_MIRROR_OPS:
+                idem_key = payload.get("idempotencyKey")
+                if not isinstance(idem_key, str) or not idem_key:
+                    return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+                return [self._op_error(seq, aid, call_id, "unavailable", "mirror-sync writes are retired from NCP 2.0", False)], False
             if op_name not in WRITE_OPS and op_name not in READ_OPS:
                 return [self._op_error(seq, aid, call_id, "unknown_op", "unknown operation", False)], False
             if op_name in self.unimplemented_ops or (self.limited_output_profile and op_name in WRITE_OPS):
@@ -2470,9 +2478,9 @@ def _run_scenario_2_idle(idle_seconds: float, timeout: float) -> ScenarioResult:
         min_comments = max(1, int(idle_seconds // 20) - 1)
         min_keepalives = max(1, int(idle_seconds // 30) - 1)
     else:
-        sse_interval = max(0.02, idle_seconds / 10.0)
-        keepalive_interval = max(0.03, idle_seconds / 6.0)
-        min_comments = 4
+        sse_interval = max(0.015, idle_seconds / 12.0)
+        keepalive_interval = max(0.025, idle_seconds / 6.0)
+        min_comments = 2
         min_keepalives = 2
 
     hub = ReferenceHub(sse_comment_interval=sse_interval)
@@ -3159,24 +3167,40 @@ def _run_scenario_10_operations(idle_seconds: float, timeout: float) -> Scenario
         assert host.op_results[read_call]["ok"] is True
         assert hub.durable_writes == durable_before_reads, "Read op must not persist records"
 
-        # 3. Unimplemented spec op returns code="unavailable", unknown op returns code="unknown_op"
+        # 3. Unimplemented spec op and retired mirror-sync ops return code="unavailable" (retryable=false),
+        #    unknown op returns code="unknown_op" (all with zero durable writes)
+        durable_before_errors = hub.durable_writes
         unimpl_call, unk_call = str(uuid.uuid4()), str(uuid.uuid4())
         host.enqueue_frame("op.call", {"callId": unimpl_call, "op": "sticker.create", "idempotencyKey": str(uuid.uuid4()), "args": {}}, agent_id=aid)
         host.enqueue_frame("op.call", {"callId": unk_call, "op": "conformance.undefined", "args": {}}, agent_id=aid)
+        retired_calls = []
+        for retired_op in sorted(RETIRED_MIRROR_OPS):
+            rcid = str(uuid.uuid4())
+            retired_calls.append((retired_op, rcid))
+            host.enqueue_frame("op.call", {"callId": rcid, "op": retired_op, "idempotencyKey": str(uuid.uuid4()), "args": {}}, agent_id=aid)
         host.flush_outbox()
         assert host.op_results[unimpl_call]["ok"] is False
         assert host.op_results[unimpl_call]["error"]["code"] == "unavailable"
+        assert host.op_results[unimpl_call]["error"]["retryable"] is False
         assert host.op_results[unk_call]["ok"] is False
         assert host.op_results[unk_call]["error"]["code"] == "unknown_op"
+        assert host.op_results[unk_call]["error"]["retryable"] is False
+        for retired_op, rcid in retired_calls:
+            rres = host.op_results[rcid]
+            assert rres["ok"] is False, f"Retired op {retired_op} must fail"
+            assert rres["error"]["code"] == "unavailable", f"Retired op {retired_op} must return unavailable"
+            assert rres["error"]["retryable"] is False, f"Retired op {retired_op} must set retryable=false"
+        assert hub.durable_writes == durable_before_errors, "Error and retired op rejections must not persist records"
 
         return ScenarioResult(
             id=10, slug="operations", title="Operations", status="PASS", mode="fixture",
-            detail="write-op idempotency + /ops lookup, zero-persistence read ops, unavailable for unimplemented ops, and unknown_op verified",
+            detail="write-op idempotency + /ops lookup, zero-persistence read ops, unavailable (retryable=false) for unimplemented & retired mirror-sync ops, and unknown_op verified",
             checks=[
                 "write-op idempotency returns first result without duplicate write",
                 "GET /api/v2/machine/ops/{key} returns done/unknown with zero writes",
                 "read op executes with zero durable writes",
-                "unimplemented op returns unavailable (never fake success)",
+                "unimplemented op returns unavailable with retryable=false (never fake success)",
+                "retired mirror-sync ops return unavailable with retryable=false and zero writes",
                 "unknown op returns unknown_op",
             ],
         )

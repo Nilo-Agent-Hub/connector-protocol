@@ -481,6 +481,85 @@ class NCP2CLIModeAndLiveProbeTests(unittest.TestCase):
         self.assertEqual(by_slug["streaming"]["status"], "PASS", report)
         self.assertEqual(len(hub.messages), 1, "streaming message.commit should be evaluated, not deduplicated")
 
+    def test_retired_mirror_ops_rejected_in_fixture_and_live_probe(self) -> None:
+        hub = ncp2_fixture.ReferenceHub()
+        cred = hub.register_host()
+        agent = hub.register_agent(cred)
+        aid = agent["agentId"]
+
+        def send(session_header, frames):
+            st, body, _headers, _drop = hub.handle_upstream_post(cred, session_header, {"frames": frames})
+            self.assertEqual(st, 200, body)
+            return body
+
+        hello_reply = send(None, [ncp2_probe.frame("hello", 1, 0, {
+            "hostId": "retired-ops-host",
+            "hostKind": "core",
+            "hostVersion": "2.0.0",
+            "hostGeneration": str(uuid.uuid4()),
+            "agents": [agent],
+        })])
+        sid = hello_reply["frames"][0]["payload"]["sessionId"]
+        durable_before = hub.durable_writes
+
+        # Missing idempotencyKey on a retired write op must be rejected with bad_frame
+        bad_reply = send(sid, [dict(
+            ncp2_probe.frame("op.call", 2, 1, {"callId": str(uuid.uuid4()), "op": "coding.session.upsert", "args": {}}),
+            agentId=aid,
+        )])
+        errors = [f["payload"] for f in bad_reply["frames"] if f["type"] == "error"]
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]["code"], "bad_frame")
+
+        # Each retired mirror-sync op must return unavailable with retryable=false and 0 durable writes
+        seq = 3
+        for op_name in sorted(ncp2_fixture.RETIRED_MIRROR_OPS):
+            cid = str(uuid.uuid4())
+            rep = send(sid, [dict(
+                ncp2_probe.frame("op.call", seq, 1, {
+                    "callId": cid,
+                    "op": op_name,
+                    "idempotencyKey": str(uuid.uuid4()),
+                    "args": {},
+                }),
+                agentId=aid,
+            )])
+            seq += 1
+            results = [f["payload"] for f in rep["frames"] if f["type"] == "op.result"]
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0]["callId"], cid)
+            self.assertIs(results[0]["ok"], False)
+            self.assertEqual(results[0]["error"]["code"], "unavailable")
+            self.assertIs(results[0]["error"]["retryable"], False)
+        self.assertEqual(hub.durable_writes, durable_before)
+
+        # Live probe must fail if a peer returns retryable=true for unavailable
+        class RetryableUnavailableHub(ncp2_fixture.ReferenceHub):
+            def _op_error(self, seq, agent_id, call_id, code, message, retryable=False):
+                return super()._op_error(seq, agent_id, call_id, code, message, retryable=(code == "unavailable"))
+
+        bad_hub = RetryableUnavailableHub(unimplemented_ops={"media.catalog"})
+        bad_port = bad_hub.start()
+        self.addCleanup(bad_hub.close)
+        bad_cred = bad_hub.register_host()
+        bad_agent = bad_hub.register_agent(bad_cred)
+        bad_agent["config"] = {"declaration": 1}
+        bad_hub.enqueue_work(bad_agent["agentId"], data={"text": "bad-retryable"})
+
+        res = self._run_cli(
+            "--ncp2", "--port", str(bad_port), "--scenario", "10", "--json",
+            env_overrides={
+                "NCP2_TEST_CREDENTIAL": bad_cred,
+                "NCP2_TEST_HOST_ID": "retryable-check-host",
+                "NCP2_TEST_AGENT": json.dumps(bad_agent),
+                "NCP2_TEST_OP_ERRORS": "1",
+                "NCP2_TEST_UNAVAILABLE_READ": "media.catalog",
+            },
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        report = json.loads(res.stdout)
+        self.assertEqual(report["scenarios"][0]["status"], "FAIL")
+
 
 if __name__ == "__main__":
     unittest.main()
