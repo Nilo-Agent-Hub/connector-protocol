@@ -18,7 +18,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import uuid
 
-from ncp2_fixture import SCENARIOS, SCENARIO_BY_SLUG, ScenarioResult, make_uuid7
+from ncp2_fixture import RETIRED_MIRROR_OPS, SCENARIOS, SCENARIO_BY_SLUG, ScenarioResult, make_uuid7
 
 
 def frame(kind: str, seq: int, ack: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -596,10 +596,19 @@ def run_live_conformance(
                             op = os.environ.get("NCP2_TEST_UNAVAILABLE_READ")
                             if not op:
                                 raise ValueError("NCP2_TEST_OP_ERRORS=1 requires NCP2_TEST_UNAVAILABLE_READ")
-                            for name, expected in ((op, "unavailable"), ("conformance.undefined", "unknown_op")):
+                            error_cases: List[Tuple[str, str, bool]] = [
+                                (op, "unavailable", False),
+                                ("conformance.undefined", "unknown_op", False),
+                            ]
+                            for retired_op in sorted(RETIRED_MIRROR_OPS):
+                                error_cases.append((retired_op, "unavailable", True))
+                            for name, expected, needs_idem in error_cases:
                                 call_id = str(uuid.uuid4())
                                 start_seq = seq
-                                call = upstream("op.call", start_seq, {"op": name, "callId": call_id, "args": {}})
+                                payload: Dict[str, Any] = {"op": name, "callId": call_id, "args": {}}
+                                if needs_idem:
+                                    payload["idempotencyKey"] = str(uuid.uuid4())
+                                call = upstream("op.call", start_seq, payload)
                                 status, reply = post_session([call])
                                 results = [
                                     f["payload"]
@@ -613,9 +622,10 @@ def run_live_conformance(
                                     or results[0]["callId"] != call_id
                                     or results[0]["ok"] is not False
                                     or results[0]["error"]["code"] != expected
+                                    or results[0]["error"].get("retryable") is not False
                                 ):
-                                    raise ValueError("Missing or incorrect operation failure")
-                            op_checks.append("unavailable and unknown_op error codes verified")
+                                    raise ValueError(f"Missing or incorrect operation failure for {name}")
+                            op_checks.append("unavailable (retryable=false), retired mirror-sync ops, and unknown_op error codes verified")
 
                         if has_write_check:
                             w_op, w_args = _parse_op_env(os.environ["NCP2_TEST_WRITE_OP"], default_op="conversation.create")
