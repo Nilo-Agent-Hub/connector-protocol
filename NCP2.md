@@ -782,7 +782,16 @@ Everything else is an operation with a request and one result:
 | `automation.create` / `automation.cancel` | write | `POST /automations`, `…/{id}/cancel` |
 | `delegation.create` / `delegation.cancel` / `delegation.answer` | write | `POST /agent-call/delegations…`, `…/questions/{id}/answer` |
 | `delegation.get` / `delegation.list` / `delegation.result` / `delegation.targets` | read | `GET /agent-call/…` |
+| `conversation.list` / `conversation.messages` | read | `GET /conversations`, `GET /conversations/{id}/messages` |
+| `interaction.list` | read | `GET /interactions` |
+| `automation.list` | read | `GET /automations` |
+| `space.list` | read | `GET /spaces` |
 | `space.context.search` / `space.context.get` | read | `GET /spaces/{id}/context…` |
+| `space.issue.list` / `space.issue.get` | read | `GET /spaces/{id}/issues…` |
+| `space.item.current` | read | `GET /space-items/current` |
+| `profile.get` | read | `GET /profile` |
+| `sticker.list` | read | `GET /stickers` |
+| `capability.list` | read | `GET /capabilities` |
 | `space.context.write` | write | `POST`/`PATCH /spaces/{id}/context…` |
 | `space.item.action` | write | `POST /space-items/actions` |
 | `profile.update` | write | `PATCH /profile` |
@@ -827,6 +836,52 @@ with the same `idempotencyKey`.
 | `native.created` | `instanceId`, `sourceKey`, `sessionRef`, `conversationId`, `messageId` | `bindingId`, `sessionId`, `conversationId`, `provider`, `state`, `revision`, `importHistory`, `importedCount`, `error?`, `online`, `capabilities`, `instanceId`, `sourceKey`, `sessionRef`, `descriptor` |
 | `capability.host_key` | `resourceId`, `observedHostKeySha256`, `expectedUpdatedAt` | `resourceId`, `hostKeyState` |
 | `file.attach` | `conversationId`, `clientFileId`, `name`, `size`, `referenceRequestId?` | `attachmentId`, `name`, `mimeType`, `size`, `url`, `source`, `agentOnline` |
+
+#### Read operations
+
+A Hub that lists `"op.read.v1"` in `welcome.features` answers the read
+operations in the table below. Without it, a host MUST use the NCP 1.x routes.
+
+`args` holds strings only. `result` is the JSON body of the NCP 1.x route,
+unchanged, and the same permission checks apply. Arguments marked † are
+required UUIDs. A missing required argument, or one that is not listed,
+returns `validation_error`.
+
+| `op` | `args` |
+|---|---|
+| `capability.list` | – |
+| `profile.get` | – |
+| `interaction.list` | `epoch` |
+| `conversation.list` | `query`, `agentId`, `spaceId`, `includeArchived`, `limit`, `offset`, `conversationId` |
+| `conversation.messages` | `conversationId`†, `limit`, `before`, `after`, `around`, `includeActivity`, `callerConversationId` |
+| `automation.list` | `conversationId` |
+| `sticker.list` | `query`, `offset`, `limit`, `packId` |
+| `delegation.targets` | `conversationId` |
+| `delegation.list` | – |
+| `delegation.get` / `delegation.result` | `delegationId`† |
+| `space.list` | `conversationId` |
+| `space.context.search` | `spaceId`†, `q`, `conversationId` |
+| `space.context.get` | `spaceId`†, `entryId`†, `conversationId` |
+| `space.item.current` | `conversationId` |
+| `space.issue.list` | `spaceId`†, `conversationId`, `lifecycle`, `workStatus`, `assigneeAgentId`, `needsHuman`, `repo`, `limit` |
+| `space.issue.get` | `spaceId`†, `itemId`†, `conversationId` |
+
+In `conversation.messages`, `conversationId` is the conversation to read and
+`callerConversationId` is the one the caller works in (the NCP 1.x query
+parameter `conversationId`).
+
+- **Refusals.** When the route itself refuses the request, `error` also carries
+  `status`, the HTTP status NCP 1.x would have returned, for example
+  `{"code":"not_found","message":"…","retryable":false,"status":404}`. A host
+  may treat 400, 403, 404, 410 and 422 as the final answer. An error without
+  `status` says nothing about the resource.
+- **Limits.** The Hub bounds the time and size of a read. A result that does
+  not fit returns `too_large`; the host then uses the NCP 1.x route.
+- **Fallback.** Reads have no side effects. When a read times out, the session
+  ends, or the op is `unknown_op` or `unavailable`, the host may ask the
+  NCP 1.x route at once.
+- **Excluded.** Long polls and responses that contain credentials have no read
+  operation, because results may be kept in memory for replay.
 
 #### Retired mirror-sync write operations
 
