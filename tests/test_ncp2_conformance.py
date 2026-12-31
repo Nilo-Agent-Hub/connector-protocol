@@ -560,6 +560,154 @@ class NCP2CLIModeAndLiveProbeTests(unittest.TestCase):
         report = json.loads(res.stdout)
         self.assertEqual(report["scenarios"][0]["status"], "FAIL")
 
+    def test_undeclared_work_kinds_not_offered_and_attach_negotiates_claim_scoped_ack(self) -> None:
+        hub = ncp2_fixture.ReferenceHub()
+        hub.start()
+        self.addCleanup(hub.close)
+        cred = hub.register_host()
+        agent = hub.register_agent(cred)
+        agent["config"] = {"declaration": 1}
+        aid = agent["agentId"]
+
+        # Queue a control item before connecting with NO workKinds (default delivery only)
+        ctrl = hub.enqueue_work(aid, kind="approval.resolve", channel="control", data={"id": str(uuid.uuid4())})
+        host = ncp2_fixture.ReferenceHostClient(hub.port, cred, "work-kinds-host", timeout=5.0)
+        welcome = host.connect([agent], emit_current_state=False)
+        self.assertIn("op.report.v1", welcome.get("features", []))
+        self.assertNotIn("workKinds", welcome["agents"][0])
+        self.assertEqual(host.read_stream_frames(count=1, timeout=0.15, want_types={"work.offer"}), [])
+
+        # Re-attach agent declaring workKinds (plus an unknown name to ignore) and claimScopedAck
+        attach_agent = {
+            **agent,
+            "workKinds": ["approval.resolve", "unknown.future.kind"],
+            "claimScopedAck": True,
+        }
+        host.enqueue_frame("agent.attach", attach_agent, agent_id=aid)
+        _, inline = host.flush_outbox()
+        attached = [f["payload"] for f in inline if f["type"] == "agent.attached"]
+        self.assertEqual(len(attached), 1)
+        self.assertTrue(attached[0]["accepted"])
+        self.assertEqual(attached[0].get("workKinds"), ["approval.resolve"])
+        self.assertIs(attached[0].get("claimScopedAck"), True)
+
+        offers = host.read_stream_frames(count=1, timeout=2.0, want_types={"work.offer"})
+        self.assertEqual(len(offers), 1)
+        self.assertEqual(offers[0]["payload"]["workId"], ctrl["workId"])
+        self.assertEqual(offers[0]["payload"]["kind"], "approval.resolve")
+
+    def test_rpc_call_limits_late_result_and_disconnect_unavailable(self) -> None:
+        hub = ncp2_fixture.ReferenceHub()
+        hub.start()
+        self.addCleanup(hub.close)
+        cred = hub.register_host()
+        agent = hub.register_agent(cred)
+        agent["config"] = {"declaration": 1}
+        aid = agent["agentId"]
+        host = ncp2_fixture.ReferenceHostClient(hub.port, cred, "rpc-host", timeout=5.0)
+        host.connect([agent], emit_current_state=False, rpc_methods=["directories.browse"])
+
+        # 1. Undeclared method fails locally without emitting rpc.call
+        undec = hub.call_rpc(cred, "unknown.method", {}, timeout_ms=200)
+        self.assertIs(undec["ok"], False)
+        self.assertEqual(undec["error"]["code"], "unavailable")
+
+        # 2. Oversized result (> 256 KiB) fails call with too_large
+        big_box = []
+        t_big = threading.Thread(
+            target=lambda: big_box.append(hub.call_rpc(cred, "directories.browse", {"directoryId": "big"}, timeout_ms=2000)),
+            daemon=True,
+        )
+        t_big.start()
+        big_frame = host.read_stream_frames(count=1, timeout=2.0, want_types={"rpc.call"})[0]
+        host.enqueue_frame(
+            "rpc.result",
+            {"callId": big_frame["payload"]["callId"], "ok": True, "result": {"blob": "x" * (ncp2_fixture.RPC_MAX_RESULT_BYTES + 64)}},
+        )
+        host.flush_outbox()
+        t_big.join(timeout=2.0)
+        self.assertEqual(big_box[0]["ok"], False)
+        self.assertEqual(big_box[0]["error"]["code"], "too_large")
+
+        # 3. Timeout followed by late rpc.result: late result is silently discarded (no error frame)
+        to_res = hub.call_rpc(cred, "directories.browse", {"directoryId": "slow"}, timeout_ms=40)
+        self.assertIs(to_res["ok"], False)
+        self.assertEqual(to_res["error"]["code"], "timeout")
+        late_frame = host.read_stream_frames(count=1, timeout=2.0, want_types={"rpc.call"})[0]
+        errs_before = len(host.permanent_rejections)
+        host.enqueue_frame("rpc.result", {"callId": late_frame["payload"]["callId"], "ok": True, "result": {"late": True}})
+        host.flush_outbox()
+        self.assertEqual(len(host.permanent_rejections), errs_before)
+
+        # 4. Agent detach fails agent-scoped in-flight RPC with unavailable
+        detach_box = []
+        t_det = threading.Thread(
+            target=lambda: detach_box.append(
+                hub.call_rpc(cred, "directories.browse", {"directoryId": "agent-scoped"}, agent_id=aid, timeout_ms=2000)
+            ),
+            daemon=True,
+        )
+        t_det.start()
+        _ = host.read_stream_frames(count=1, timeout=2.0, want_types={"rpc.call"})[0]
+        host.enqueue_frame("agent.detach", {"agentId": aid}, agent_id=aid)
+        host.flush_outbox()
+        t_det.join(timeout=2.0)
+        self.assertEqual(detach_box[0]["ok"], False)
+        self.assertEqual(detach_box[0]["error"]["code"], "unavailable")
+
+        # 5. Concurrency limit (16) rejects the 17th concurrent call with unavailable; takeover fails all 16
+        threads = []
+        results = []
+        for idx in range(ncp2_fixture.RPC_MAX_CONCURRENT):
+            th = threading.Thread(
+                target=lambda i=idx: results.append(hub.call_rpc(cred, "directories.browse", {"i": i}, timeout_ms=2000)),
+                daemon=True,
+            )
+            th.start()
+            threads.append(th)
+        got = host.read_stream_frames(count=ncp2_fixture.RPC_MAX_CONCURRENT, timeout=2.0, want_types={"rpc.call"})
+        self.assertEqual(len(got), ncp2_fixture.RPC_MAX_CONCURRENT)
+        overflow = hub.call_rpc(cred, "directories.browse", {"i": 99}, timeout_ms=500)
+        self.assertIs(overflow["ok"], False)
+        self.assertEqual(overflow["error"]["code"], "unavailable")
+
+        # Session takeover immediately fails all 16 waiting RPCs with unavailable
+        host2 = ncp2_fixture.ReferenceHostClient(hub.port, cred, "rpc-host-takeover", timeout=5.0)
+        host2.connect([agent], emit_current_state=False, rpc_methods=["directories.browse"])
+        for th in threads:
+            th.join(timeout=2.0)
+        self.assertEqual(len(results), ncp2_fixture.RPC_MAX_CONCURRENT)
+        for r in results:
+            self.assertIs(r["ok"], False)
+            self.assertEqual(r["error"]["code"], "unavailable")
+
+    def test_live_probe_report_op_and_idempotency_key_rejection(self) -> None:
+        hub = ncp2_fixture.ReferenceHub()
+        port = hub.start()
+        self.addCleanup(hub.close)
+        cred = hub.register_host()
+        agent = hub.register_agent(cred)
+        agent["config"] = {"declaration": 1}
+        hub.enqueue_work(agent["agentId"], data={"text": "report-probe"})
+
+        res = self._run_cli(
+            "--ncp2", "--port", str(port), "--scenario", "10", "--json",
+            env_overrides={
+                "NCP2_TEST_CREDENTIAL": cred,
+                "NCP2_TEST_HOST_ID": "report-probe-host",
+                "NCP2_TEST_AGENT": json.dumps(agent),
+                "NCP2_TEST_OP_ERRORS": "1",
+                "NCP2_TEST_UNAVAILABLE_READ": "sticker.create",
+                "NCP2_TEST_WRITE_OP": json.dumps({"op": "conversation.create", "args": {"title": "Live"}}),
+                "NCP2_TEST_READ_OP": "capability.list",
+                "NCP2_TEST_REPORT_OP": json.dumps({"op": "coding.connect", "args": {"instanceId": str(uuid.uuid4())}}),
+            },
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        report = json.loads(res.stdout)
+        self.assertEqual(report["scenarios"][0]["status"], "PASS", report)
+        self.assertTrue(any("report op coding.connect" in c for c in report["scenarios"][0]["checks"]))
+
 
 if __name__ == "__main__":
     unittest.main()

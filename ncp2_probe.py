@@ -662,6 +662,25 @@ def run_live_conformance(
                                 raise ValueError(f"Read op {r_op} failed")
                             op_checks.append(f"read op {r_op} succeeded without idempotencyKey")
 
+                        if os.environ.get("NCP2_TEST_REPORT_OP"):
+                            rep_op, rep_args = _parse_op_env(os.environ["NCP2_TEST_REPORT_OP"])
+                            cid = str(uuid.uuid4())
+                            start_seq = seq
+                            call = upstream("op.call", start_seq, {"op": rep_op, "callId": cid, "args": rep_args})
+                            status, reply = post_session([call])
+                            results = [f["payload"] for f in reply["frames"] if f["type"] == "op.result" and f["payload"].get("callId") == cid]
+                            if status != 200 or reply["ack"] != start_seq or len(results) != 1 or results[0]["ok"] is not True:
+                                raise ValueError(f"Report op {rep_op} failed")
+                            # Report ops MUST reject idempotencyKey with bad_frame
+                            bad_cid = str(uuid.uuid4())
+                            bad_seq = seq
+                            bad_call = upstream("op.call", bad_seq, {"op": rep_op, "callId": bad_cid, "idempotencyKey": str(uuid.uuid4()), "args": rep_args})
+                            status_b, reply_b = post_session([bad_call])
+                            errs_b = [f["payload"] for f in reply_b["frames"] if f["type"] == "error" and f["payload"].get("refSeq") == bad_seq]
+                            if status_b != 200 or reply_b["ack"] != bad_seq or not errs_b or errs_b[0].get("code") != "bad_frame":
+                                raise ValueError(f"Report op {rep_op} with idempotencyKey was not rejected with bad_frame")
+                            op_checks.append(f"report op {rep_op} succeeded without idempotencyKey and rejected idempotencyKey")
+
                         if has_err_check and has_write_check and has_read_check:
                             record("operations", "PASS", "write-op idempotency, read op, unavailable, and unknown_op passed", op_checks)
                         elif op_checks:
