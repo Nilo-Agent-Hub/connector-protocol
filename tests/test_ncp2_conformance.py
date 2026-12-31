@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -559,6 +560,251 @@ class NCP2CLIModeAndLiveProbeTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         report = json.loads(res.stdout)
         self.assertEqual(report["scenarios"][0]["status"], "FAIL")
+
+    def test_undeclared_work_kinds_not_offered_and_attach_negotiates_claim_scoped_ack(self) -> None:
+        hub = ncp2_fixture.ReferenceHub()
+        hub.start()
+        self.addCleanup(hub.close)
+        cred = hub.register_host()
+        agent = hub.register_agent(cred)
+        agent["config"] = {"declaration": 1}
+        aid = agent["agentId"]
+
+        # Queue a control item before connecting with NO workKinds (default delivery only)
+        ctrl = hub.enqueue_work(aid, kind="approval.resolve", channel="control", data={"id": str(uuid.uuid4())})
+        host = ncp2_fixture.ReferenceHostClient(hub.port, cred, "work-kinds-host", timeout=5.0)
+        welcome = host.connect([agent], emit_current_state=False)
+        self.assertIn("op.report.v1", welcome.get("features", []))
+        self.assertNotIn("workKinds", welcome["agents"][0])
+        self.assertEqual(host.read_stream_frames(count=1, timeout=0.15, want_types={"work.offer"}), [])
+
+        # Re-attach agent declaring workKinds (plus an unknown name to ignore) and claimScopedAck
+        attach_agent = {
+            **agent,
+            "workKinds": ["approval.resolve", "unknown.future.kind"],
+            "claimScopedAck": True,
+        }
+        host.enqueue_frame("agent.attach", attach_agent, agent_id=aid)
+        _, inline = host.flush_outbox()
+        attached = [f["payload"] for f in inline if f["type"] == "agent.attached"]
+        self.assertEqual(len(attached), 1)
+        self.assertTrue(attached[0]["accepted"])
+        self.assertEqual(attached[0].get("workKinds"), ["approval.resolve"])
+        self.assertIs(attached[0].get("claimScopedAck"), True)
+
+        offers = host.read_stream_frames(count=1, timeout=2.0, want_types={"work.offer"})
+        self.assertEqual(len(offers), 1)
+        self.assertEqual(offers[0]["payload"]["workId"], ctrl["workId"])
+        self.assertEqual(offers[0]["payload"]["kind"], "approval.resolve")
+
+    def test_upstream_json_byte_limits(self) -> None:
+        hub = ncp2_fixture.ReferenceHub()
+        hub.start()
+        self.addCleanup(hub.close)
+        cred = hub.register_host()
+        agent = hub.register_agent(cred)
+        agent["config"] = {"declaration": 1}
+        host = ncp2_fixture.ReferenceHostClient(hub.port, cred, "wire-size")
+        host.connect([agent], emit_current_state=False, rpc_methods=["directories.browse"])
+
+        def compact(value):
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+        # A rejected hello must not replace the session used below.
+        hello = ncp2_fixture.make_frame("hello", 1, 0, {"hostId": "other", "padding": ""})
+        hello["payload"]["padding"] = "x" * (1_048_577 - len(compact(hello)))
+        status, reply, _ = host._raw_post([hello])
+        self.assertEqual(status, 413)
+        self.assertEqual(reply["error"]["code"], "too_large")
+
+        def send(*encoded_frames):
+            # Keep the exact bytes under test, including optional escapes and spaces.
+            body = b' { "frames" : [ ' + b', '.join(encoded_frames) + b' ] } '
+            conn = http.client.HTTPConnection("127.0.0.1", hub.port, timeout=5)
+            try:
+                conn.request("POST", "/api/v2/machine/up", body, {
+                    "Authorization": "Bearer " + cred, "X-Nilo-Session": host.session_id,
+                    "Content-Type": "application/json",
+                })
+                response = conn.getresponse()
+                self.assertEqual(response.status, 200)
+                return json.loads(response.read())
+            finally:
+                conn.close()
+
+        # Count just the result token. The same decoded value can fit or exceed
+        # the bound depending on how the sender encoded it.
+        limit = 262_144
+        unicode_value = {"blob": "\u4e2d" * 49_000}
+        exact = compact({"blob": "x" * (limit - 11)})
+        for name, result, size in [
+            ("utf8", compact(unicode_value), 147_011),
+            ("exact", exact, limit),
+            ("one over", compact({"blob": "x" * (limit - 10)}), limit + 1),
+            ("internal whitespace", exact[:-1] + b" }", limit + 1),
+            ("escaped", json.dumps(unicode_value, separators=(",", ":")).encode(), 294_011),
+        ]:
+            with self.subTest(result=name):
+                self.assertEqual(len(result), size)
+                answers = []
+                task = threading.Thread(target=lambda: answers.append(
+                    hub.call_rpc(cred, "directories.browse", {}, timeout_ms=5000)
+                ), daemon=True)
+                task.start()
+                call = host.read_stream_frames(count=1, timeout=2, want_types={"rpc.call"})[0]
+                frame = host.enqueue_frame("rpc.result", {
+                    "callId": call["payload"]["callId"], "ok": True, "result": None,
+                })
+                raw = compact(frame).replace(b'"result":null', b'"result": ' + result + b' ')
+                self.assertEqual(send(raw), {"ack": frame["seq"], "frames": []})
+                host.outbox.clear()
+                task.join(timeout=2)
+                self.assertFalse(task.is_alive())
+                if size <= limit:
+                    self.assertTrue(answers[0]["ok"])
+                    self.assertEqual(answers[0]["result"], json.loads(result))
+                else:
+                    self.assertFalse(answers[0]["ok"])
+                    self.assertEqual(answers[0]["error"]["code"], "too_large")
+
+        # Size each frame independently. An over-limit frame is acknowledged
+        # with an inline rejection and the next frame still executes.
+        expected_seqs = []
+        for extra in (0, 1):
+            with self.subTest(frame_extra=extra):
+                frame = host.enqueue_frame("telemetry", {"blob": "\u4e2d" * 300_000})
+                frame["payload"]["blob"] += "x" * (1_048_576 - len(compact(frame)))
+                raw = compact(frame)
+                raw = raw[:-1] + b" " * extra + b"}"
+                self.assertEqual(len(raw), 1_048_576 + extra)
+                after = host.enqueue_frame("telemetry", {"after": extra})
+                reply = send(raw, compact(after))
+                host.outbox.clear()
+                self.assertEqual(reply["ack"], after["seq"])
+                self.assertEqual(len(reply["frames"]), extra)
+                if not extra:
+                    expected_seqs.append(frame["seq"])
+                expected_seqs.append(after["seq"])
+                if extra:
+                    error = reply["frames"][0]
+                    self.assertEqual(error["type"], "error")
+                    self.assertEqual(error["payload"]["code"], "too_large")
+                    self.assertEqual(error["payload"]["refSeq"], frame["seq"])
+        self.assertEqual([f["seq"] for f in hub.telemetry_frames], expected_seqs)
+
+    def test_rpc_call_limits_late_result_and_disconnect_unavailable(self) -> None:
+        hub = ncp2_fixture.ReferenceHub()
+        hub.start()
+        self.addCleanup(hub.close)
+        cred = hub.register_host()
+        agent = hub.register_agent(cred)
+        agent["config"] = {"declaration": 1}
+        aid = agent["agentId"]
+        host = ncp2_fixture.ReferenceHostClient(hub.port, cred, "rpc-host", timeout=5.0)
+        host.connect([agent], emit_current_state=False, rpc_methods=["directories.browse"])
+
+        # 1. Undeclared method fails locally without emitting rpc.call
+        undec = hub.call_rpc(cred, "unknown.method", {}, timeout_ms=200)
+        self.assertIs(undec["ok"], False)
+        self.assertEqual(undec["error"]["code"], "unavailable")
+
+        # 2. Both errors complete a call without ending the session.
+        for expected, response in [
+            ("denied", {"ok": False, "error": {"code": "denied"}}),
+            ("too_large", {"ok": True, "result": {"blob": "x" * (ncp2_fixture.RPC_MAX_RESULT_BYTES + 64)}}),
+        ]:
+            answers = []
+            task = threading.Thread(
+                target=lambda: answers.append(hub.call_rpc(cred, "directories.browse", {}, timeout_ms=5000)),
+                daemon=True,
+            )
+            task.start()
+            call = host.read_stream_frames(count=1, timeout=2.0, want_types={"rpc.call"})[0]
+            host.enqueue_frame("rpc.result", {"callId": call["payload"]["callId"], **response})
+            self.assertEqual(host.flush_outbox(), (200, []))
+            task.join(timeout=2.0)
+            self.assertFalse(task.is_alive())
+            self.assertFalse(answers[0]["ok"])
+            self.assertEqual(answers[0]["error"]["code"], expected)
+
+        # 3. Timeout followed by late rpc.result: late result is silently discarded (no error frame)
+        to_res = hub.call_rpc(cred, "directories.browse", {"directoryId": "slow"}, timeout_ms=40)
+        self.assertIs(to_res["ok"], False)
+        self.assertEqual(to_res["error"]["code"], "timeout")
+        late_frame = host.read_stream_frames(count=1, timeout=2.0, want_types={"rpc.call"})[0]
+        errs_before = len(host.permanent_rejections)
+        host.enqueue_frame("rpc.result", {"callId": late_frame["payload"]["callId"], "ok": True, "result": {"late": True}})
+        host.flush_outbox()
+        self.assertEqual(len(host.permanent_rejections), errs_before)
+
+        # 4. Agent detach fails agent-scoped in-flight RPC with unavailable
+        detach_box = []
+        t_det = threading.Thread(
+            target=lambda: detach_box.append(
+                hub.call_rpc(cred, "directories.browse", {"directoryId": "agent-scoped"}, agent_id=aid, timeout_ms=2000)
+            ),
+            daemon=True,
+        )
+        t_det.start()
+        _ = host.read_stream_frames(count=1, timeout=2.0, want_types={"rpc.call"})[0]
+        host.enqueue_frame("agent.detach", {"agentId": aid}, agent_id=aid)
+        host.flush_outbox()
+        t_det.join(timeout=2.0)
+        self.assertEqual(detach_box[0]["ok"], False)
+        self.assertEqual(detach_box[0]["error"]["code"], "unavailable")
+
+        # 5. Concurrency limit (16) rejects the 17th concurrent call with unavailable; takeover fails all 16
+        threads = []
+        results = []
+        for idx in range(ncp2_fixture.RPC_MAX_CONCURRENT):
+            th = threading.Thread(
+                target=lambda i=idx: results.append(hub.call_rpc(cred, "directories.browse", {"i": i}, timeout_ms=2000)),
+                daemon=True,
+            )
+            th.start()
+            threads.append(th)
+        got = host.read_stream_frames(count=ncp2_fixture.RPC_MAX_CONCURRENT, timeout=2.0, want_types={"rpc.call"})
+        self.assertEqual(len(got), ncp2_fixture.RPC_MAX_CONCURRENT)
+        overflow = hub.call_rpc(cred, "directories.browse", {"i": 99}, timeout_ms=500)
+        self.assertIs(overflow["ok"], False)
+        self.assertEqual(overflow["error"]["code"], "unavailable")
+
+        # Session takeover immediately fails all 16 waiting RPCs with unavailable
+        host2 = ncp2_fixture.ReferenceHostClient(hub.port, cred, "rpc-host-takeover", timeout=5.0)
+        host2.connect([agent], emit_current_state=False, rpc_methods=["directories.browse"])
+        for th in threads:
+            th.join(timeout=2.0)
+        self.assertEqual(len(results), ncp2_fixture.RPC_MAX_CONCURRENT)
+        for r in results:
+            self.assertIs(r["ok"], False)
+            self.assertEqual(r["error"]["code"], "unavailable")
+
+    def test_live_probe_report_op_and_idempotency_key_rejection(self) -> None:
+        hub = ncp2_fixture.ReferenceHub()
+        port = hub.start()
+        self.addCleanup(hub.close)
+        cred = hub.register_host()
+        agent = hub.register_agent(cred)
+        agent["config"] = {"declaration": 1}
+        hub.enqueue_work(agent["agentId"], data={"text": "report-probe"})
+
+        res = self._run_cli(
+            "--ncp2", "--port", str(port), "--scenario", "10", "--json",
+            env_overrides={
+                "NCP2_TEST_CREDENTIAL": cred,
+                "NCP2_TEST_HOST_ID": "report-probe-host",
+                "NCP2_TEST_AGENT": json.dumps(agent),
+                "NCP2_TEST_OP_ERRORS": "1",
+                "NCP2_TEST_UNAVAILABLE_READ": "sticker.create",
+                "NCP2_TEST_WRITE_OP": json.dumps({"op": "conversation.create", "args": {"title": "Live"}}),
+                "NCP2_TEST_READ_OP": "capability.list",
+                "NCP2_TEST_REPORT_OP": json.dumps({"op": "coding.connect", "args": {"instanceId": str(uuid.uuid4())}}),
+            },
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        report = json.loads(res.stdout)
+        self.assertEqual(report["scenarios"][0]["status"], "PASS", report)
+        self.assertTrue(any("report op coding.connect" in c for c in report["scenarios"][0]["checks"]))
 
 
 if __name__ == "__main__":

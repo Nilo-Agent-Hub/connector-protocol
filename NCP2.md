@@ -65,8 +65,11 @@ Every frame in both directions is one JSON object:
 | `agentId` | Present when the frame concerns one agent. |
 | `ts` | Sender clock, milliseconds. Informational only; never used for ordering. |
 
-A frame MUST NOT exceed 1 MiB encoded; senders SHOULD keep frames under
-512 KiB. Files and attachments travel over the separate HTTPS transfer
+A frame MUST NOT exceed 1 MiB (1,048,576 bytes). Count the UTF-8 bytes of
+the JSON object as sent, from the opening `{` through the closing `}`,
+including escapes and internal whitespace. Exclude the batch wrapper and
+SSE framing. Senders SHOULD keep frames under 512 KiB.
+Files and attachments travel over the separate HTTPS transfer
 endpoints (section 8.4), never inline.
 
 ### 3.2 Hub Stream over HTTPS
@@ -151,10 +154,13 @@ a frame of the new one.
 {"type":"hello","payload":{
   "hostId":"<core or standalone agent id>","hostKind":"core|standalone",
   "hostVersion":"2.0.0","hostGeneration":"<uuid per process start>",
+  "rpcMethods":["directories.browse","runtime.poll"],
   "agents":[{
     "agentId":"<uuid>","instanceId":"<uuid per connector process>",
     "declaration":{"schemaVersion":1,"id":"org.example.echo","name":"Example Echo","version":"1.0.0","protocol":{"major":1,"minor":4},"capabilities":["channel.receive","channel.send"]},
     "ready":true,
+    "claimScopedAck":true,
+    "workKinds":["coding.action","approval.resolve","runtime.request"],
     "sessionRecovery":{"resumeByRef":true,"onMissing":"require_decision"},
     "config":{"capabilities":7,"bindings":42,"runtime_connections":3},
     "credits":{"delivery":8,"control":16,"runtime":8,"interaction":8},
@@ -162,6 +168,23 @@ a frame of the new one.
   }]
 }}
 ```
+
+`rpcMethods` (optional string array) lists the Hub → host RPC methods
+(section 8.3) this host answers during the session. The Hub MUST only invoke
+methods listed here; unknown method names are ignored.
+
+`workKinds` (optional string array per agent, also accepted in `agent.attach`)
+lists the control, runtime, or interaction work kinds (section 5.1) the host
+accepts for this agent in addition to the default delivery kinds
+`["chat.message","coding.turn"]`. Credit on `control`, `runtime`, or
+`interaction` alone does NOT authorize dispatching those kinds: the Hub MUST
+NOT offer a non-delivery work kind that the agent did not declare in
+`workKinds`. Unknown work kind names MUST be ignored.
+
+`claimScopedAck` (optional boolean per agent, also accepted in `agent.attach`)
+requests that the Hub persist the claim-scoped settlement policy for this agent
+in the admission transaction, so the host does not need standalone presence
+proofs to maintain takeover confirmation.
 
 `unsettled` lists every ledger entry the host has not seen settled. It
 replaces NCP 1.x `claims/recover`. On reconnect, the host reconciles only its
@@ -237,17 +260,31 @@ own credential and never take over each other.
 ```json
 {"type":"welcome","payload":{
   "sessionId":"<uuid>","sessionEpoch":9,"maxFrameBytes":1048576,
-  "features":["uploads.v2"],
-  "agents":[{"agentId":"<uuid>","accepted":true},
+  "features":["uploads.v2","presence.session","runtime.poll","commit.rich.v1","runtime.report.quiet","op.read.v1","op.report.v1"],
+  "agents":[{"agentId":"<uuid>","accepted":true,"claimScopedAck":true,"workKinds":["coding.action","approval.resolve","runtime.request"]},
             {"agentId":"<uuid>","accepted":false,"code":"token_revoked"}],
   "reconcile":[{"workId":"<uuid>","claimKey":"…","verdict":"continue|cancel|settled|permit"}]
 }}
 ```
 
 `features` (optional string array) lists negotiated optional Hub capabilities
-for this session (for example `"uploads.v2"` for section 8.4 data-plane
-uploads). Hosts MUST ignore unknown feature names and fall back when a
-feature is absent.
+for this session. Hosts MUST ignore unknown feature names and fall back when a
+feature is absent. Standard feature names:
+
+| Feature | Meaning |
+|---|---|
+| `uploads.v2` | Hub accepts streamed attachment uploads at `POST /api/v2/machine/uploads` (section 8.4). |
+| `presence.session` | Active session plus `state.set ready` maintains agent liveness without periodic presence proofs (section 7). |
+| `runtime.poll` | Hub wakes the host on demand via `rpc.call runtime.poll` for non-pushed runtime requests, allowing slow fallback polling instead of frequent control polls. |
+| `runtime.report.quiet` | Hub retains unchanged runtime reports across minutes so the host suppresses identical reports until state changes or the refresh interval elapses. |
+| `commit.rich.v1` | Hub accepts rich fields and detailed refusal codes on `message.commit` (section 8.1). |
+| `op.read.v1` | Hub answers unrecorded read `op.call` operations (section 8.2). |
+| `op.report.v1` | Hub answers unrecorded state-report `op.call` operations (section 8.2). |
+
+In each accepted entry of `welcome.agents` (and in `agent.attached`), the Hub
+echoes `workKinds` (omitted when no non-delivery kinds were negotiated) and
+`claimScopedAck: true` (when the Hub saved the policy). Hosts MUST NOT disable
+legacy control polling until the Hub echoes the corresponding `workKinds`.
 
 `reconcile` verdicts:
 
@@ -269,8 +306,9 @@ the same rule per agent.
 ### 4.4 Agent changes during a session
 
 `agent.attach` (with the same per-agent object as in `hello`, including
-`unsettled`) and `agent.detach{agentId}` add or remove agents without a new
-session. The Hub answers `agent.attached{accepted, code?, reconcile}`.
+`workKinds`, `claimScopedAck`, and `unsettled`) and `agent.detach{agentId}` add
+or remove agents without a new session. The Hub answers
+`agent.attached{agentId, accepted, code?, workKinds?, claimScopedAck?, reconcile}`.
 
 `reconcile` holds the verdicts (section 4.2) for that agent's `unsettled`
 entries, exactly as `welcome.reconcile` would, and is `[]` when the list is
@@ -299,8 +337,12 @@ the session just to reconcile one agent.
 | `runtime.connection` | `GET /runtime/connections`, `POST /runtime/connections/ack` when a change needs host action | `runtime` |
 | `management.command` | `POST /api/machine/command-result` commands | `control` |
 
-A new kind is added by a minor version. A host that does not support a kind
-MUST settle it `failed{reason:"unsupported_kind"}`; it MUST NOT claim success.
+A new kind is added by a minor version. For non-delivery kinds (`control`,
+`runtime`, `interaction`), the Hub MUST only offer kinds the host declared in
+`workKinds` (section 4.1); positive channel credit alone MUST NOT cause an
+undeclared kind to be offered. A host that receives an unsupported kind
+MUST settle it `failed{reason:"unsupported_kind"}` (or reject the receipt with
+`code:"unsupported_kind"`); it MUST NOT claim success.
 
 **What settling means.** A work item ends when the host has done what the
 item asks, not when everything it leads to has finished.
@@ -883,6 +925,33 @@ parameter `conversationId`).
 - **Excluded.** Long polls and responses that contain credentials have no read
   operation, because results may be kept in memory for replay.
 
+#### State-report operations
+
+A Hub that lists `"op.report.v1"` in `welcome.features` accepts the unrecorded
+state-report operations below over `op.call`. Without this feature, a host MUST
+use the NCP 1.x routes.
+
+| `op` | Replaces (NCP 1.x) | `args` |
+|---|---|---|
+| `runtime.report` | `POST /runtime/report` | JSON body of the NCP 1.x route |
+| `coding.connect` | `POST /coding/connect` | JSON body of the NCP 1.x route |
+| `coding.session` | `POST /coding/session` | JSON body of the NCP 1.x route |
+
+- **No idempotency key or op record.** Later reports overwrite earlier state, so
+  `idempotencyKey` MUST be omitted (providing one is rejected with `bad_frame`)
+  and the Hub MUST NOT persist `machine_operations` records. An empty NCP 1.x
+  `204 No Content` response yields `result: null`.
+- **Refusals.** Business refusals carry HTTP `status` in `error` (for example
+  `403`, `409`, `410`), matching the NCP 1.x route. A host MUST return that
+  refusal to the connector without falling back, regardless of the error code.
+- **Fallback.** A host MAY use the NCP 1.x route only if it never sent the
+  report on the session or the Hub explicitly replied with `unknown_op` or
+  `unavailable` without an HTTP `status`.
+- **Unconfirmed reports.** After dispatch, a timeout, a disconnect while
+  awaiting the reply, or any other error without `status` MUST be reported
+  as a failure to the connector. The host MUST NOT replay the report on
+  NCP 1.x. The connector can submit its current state in a new report.
+
 #### Retired mirror-sync write operations
 
 Under the NCP 2.0 minimal pointer contract, the Hub does not mirror full host
@@ -904,13 +973,33 @@ reads (section 8.3).
 
 ### 8.3 Hub → host reads
 
-`rpc.call{callId, method, args}` / `rpc.result{callId, ok, result|error}`
+`rpc.call{callId, method, args, timeoutMs}` / `rpc.result{callId, ok, result|error}`
 lets the Hub ask a host on demand for live data that the host owns — such as
-remote file listings, native session lookups/verification, native history
+remote file listings (`directories.browse`), non-pushed control wakeups
+(`runtime.poll`), native session lookups/verification, native history
 inspection, and tool-call or process details — instead of mirroring those
-datasets into the Hub. These calls are memory-only on both sides, carry a
-deadline, and fail with `unavailable` if the host is disconnected. Anything
-whose result must survive a restart is a work item, not an RPC.
+datasets into the Hub.
+
+Rules and bounds:
+
+- **Method declaration.** The host declares supported methods in
+  `hello.rpcMethods` (section 4.1). The Hub MUST only invoke declared methods;
+  calls for undeclared methods fail locally without emitting `rpc.call`.
+- **Relative deadline.** `timeoutMs` is the remaining budget in milliseconds
+  (default `10000`, i.e. 10 seconds), avoiding clock-skew assumptions between
+  peers. Results arriving after timeout or cancellation are silently discarded.
+- **Concurrency and size limits.** At most **16** concurrent in-flight
+  `rpc.call` requests per host session; each `rpc.result.result` payload MUST
+  NOT exceed **256 KiB** (262,144 bytes). Count the UTF-8 bytes of the
+  `result` JSON value as sent, including its own quotes or delimiters,
+  escapes and internal whitespace. Exclude the field name, surrounding
+  whitespace and envelope. Larger results fail the call with `too_large`.
+  The complete frame remains subject to section 3.1.
+- **Disconnect and detach semantics.** Calls are memory-only on both sides and
+  are never retried. If the session disconnects, expires, or is replaced by a
+  new `hello` — or if an agent-scoped call's agent detaches or loses admission
+  — all affected in-flight calls MUST fail immediately with `unavailable`.
+  Anything whose result must survive a restart is a work item, not an RPC.
 
 ### 8.4 Files
 
@@ -1033,3 +1122,14 @@ Peers implementing the minimal pointer contract additionally verify
 `onMissing:"new_session_with_notice"`), `session_missing` pointer retention
 without silent rebinding, explicit `newSession:true` replacement, and
 `unavailable` rejection of retired mirror-sync operations.
+
+Peers implementing negotiated control work and Hub → host RPC additionally
+verify that:
+- non-delivery work kinds not declared in `hello`/`agent.attach` `workKinds`
+  are never offered even when channel credit is positive, and declared kinds
+  are echoed and dispatched;
+- `rpc.call` enforces declared `rpcMethods`, concurrency/timeout/size bounds,
+  discards late results, and fails waiting calls immediately with `unavailable`
+  when the session disconnects or is replaced;
+- `op.report.v1` operations execute without `idempotencyKey` and without
+  persisting operation idempotency records.

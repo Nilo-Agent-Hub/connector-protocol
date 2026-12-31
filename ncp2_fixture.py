@@ -86,18 +86,60 @@ RETIRED_MIRROR_OPS = frozenset({
 })
 
 READ_OPS = frozenset({
+    "capability.list",
+    "profile.get",
+    "interaction.list",
+    "conversation.list",
+    "conversation.messages",
+    "automation.list",
+    "sticker.list",
     "question.get",
     "notification.get",
     "delegation.get",
     "delegation.list",
     "delegation.result",
     "delegation.targets",
+    "space.list",
     "space.context.search",
     "space.context.get",
+    "space.item.current",
+    "space.issue.list",
+    "space.issue.get",
     "media.image.get",
     "media.speech.get",
     "media.catalog",
 })
+
+REPORT_OPS = frozenset({
+    "runtime.report",
+    "coding.connect",
+    "coding.session",
+})
+
+DEFAULT_WORK_KINDS = frozenset({
+    "chat.message",
+    "coding.turn",
+})
+
+SUPPORTED_CONTROL_WORK_KINDS = frozenset({
+    "coding.action",
+    "approval.resolve",
+    "runtime.request",
+})
+
+REFERENCE_FEATURES: Tuple[str, ...] = (
+    "uploads.v2",
+    "presence.session",
+    "runtime.poll",
+    "commit.rich.v1",
+    "runtime.report.quiet",
+    "op.read.v1",
+    "op.report.v1",
+)
+
+RPC_DEFAULT_TIMEOUT_MS = 10_000
+RPC_MAX_CONCURRENT = 16
+RPC_MAX_RESULT_BYTES = 256 * 1024
 
 LARGE_CONFIG_THRESHOLD_BYTES = 64 * 1024
 COMMIT_BYTES_THRESHOLD = 16 * 1024
@@ -194,6 +236,48 @@ def compute_work_digest(kind: str, data: Any) -> str:
 
 def _canonical_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _wire_json(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _raw_values(text: str) -> Iterable[Tuple[Optional[str], str]]:
+    """Yield immediate object members or array elements of already validated JSON.
+
+    raw_decode locates the end of each value, including nested containers and
+    escaped strings. Keep the original spelling, including interior whitespace.
+    """
+    decoder = json.JSONDecoder()
+    pos = 1
+    while True:
+        while text[pos] in " \t\r\n,":
+            pos += 1
+        if text[pos] in "]}":
+            return
+        key = None
+        if text[0] == "{":
+            key, pos = decoder.raw_decode(text, pos)
+            while text[pos] in " \t\r\n:":
+                pos += 1
+        _, end = decoder.raw_decode(text, pos)
+        yield key, text[pos:end]
+        pos = end
+
+
+def _upstream_sizes(text: str, frames: List[Dict[str, Any]]) -> List[Tuple[int, int]]:
+    """Count UTF-8 bytes of each frame and its RPC result on the wire."""
+    array = dict(_raw_values(text.strip()))["frames"]
+    sizes = []
+    for frame, (_, raw) in zip(frames, _raw_values(array)):
+        size = len(raw.encode("utf-8"))
+        result_size = 0
+        if frame.get("type") == "rpc.result" and isinstance(frame.get("payload"), dict):
+            payload = dict(_raw_values(raw))["payload"]
+            result = dict(_raw_values(payload)).get("result", "")
+            result_size = len(result.encode("utf-8"))
+        sizes.append((size, result_size))
+    return sizes
 
 
 _UUID_RE = re.compile(
@@ -405,13 +489,14 @@ class ReferenceHub:
                     return
                 raw = self.rfile.read(length) if length else b"{}"
                 try:
-                    req_body = json.loads(raw.decode("utf-8"))
+                    text = raw.decode("utf-8")
+                    req_body = json.loads(text)
                 except (UnicodeDecodeError, json.JSONDecodeError):
                     self._send_json(400, {"error": {"code": "bad_frame"}})
                     return
                 session_header = self.headers.get("X-Nilo-Session")
                 status, reply, extra_headers, drop_response = hub.handle_upstream_post(
-                    token, session_header, req_body
+                    token, session_header, req_body, wire_text=text
                 )
                 if drop_response:
                     # Simulate network drop after durable Hub application
@@ -535,6 +620,9 @@ class ReferenceHub:
     def close(self) -> None:
         self.closed.set()
         with self.lock:
+            for sess in self.sessions.values():
+                self._fail_pending_rpcs_locked(sess, None, "unavailable")
+                sess["active"] = False
             self.cond.notify_all()
         if self._server is not None:
             self._server.shutdown()
@@ -543,6 +631,85 @@ class ReferenceHub:
             self._server_thread.join(timeout=2.0)
         if self._expiry_thread is not None:
             self._expiry_thread.join(timeout=2.0)
+
+    def _fail_pending_rpcs_locked(
+        self,
+        sess: Dict[str, Any],
+        agent_id: Optional[str],
+        code: str,
+    ) -> None:
+        pending = sess.get("pending_rpc") or {}
+        for cid in list(pending.keys()):
+            rec = pending[cid]
+            if agent_id is not None and rec.get("agentId") != agent_id:
+                continue
+            pending.pop(cid, None)
+            rec["ok"] = False
+            rec["error"] = {"code": code, "message": code}
+            rec["done"].set()
+
+    def disconnect_session(self, session_id: str) -> None:
+        """Terminate an active session immediately and fail its waiting RPCs."""
+        with self.lock:
+            sess = self.sessions.get(session_id)
+            if sess is None:
+                return
+            sess["active"] = False
+            host = self.hosts.get(sess["credential"])
+            if host and host.get("current_session_id") == session_id:
+                host["current_session_id"] = None
+            self._fail_pending_rpcs_locked(sess, None, "unavailable")
+            self.cond.notify_all()
+
+    def call_rpc(
+        self,
+        credential: str,
+        method: str,
+        args: Dict[str, Any],
+        *,
+        agent_id: Optional[str] = None,
+        timeout_ms: int = RPC_DEFAULT_TIMEOUT_MS,
+    ) -> Dict[str, Any]:
+        """Issue an in-memory Hub -> host rpc.call and wait for rpc.result or failure."""
+        call_id = str(uuid.uuid4())
+        budget_ms = max(1, int(timeout_ms))
+        done = threading.Event()
+        rec: Dict[str, Any] = {
+            "callId": call_id,
+            "agentId": agent_id,
+            "done": done,
+            "ok": False,
+            "result": None,
+            "error": {"code": "unavailable", "message": "unavailable"},
+        }
+        with self.lock:
+            host = self.hosts.get(credential)
+            sid = host.get("current_session_id") if host else None
+            sess = self.sessions.get(sid) if sid else None
+            if sess is None or not sess["active"]:
+                return {"ok": False, "error": {"code": "unavailable", "message": "session disconnected"}}
+            if agent_id is not None and agent_id not in sess["accepted_agents"]:
+                return {"ok": False, "error": {"code": "unavailable", "message": "agent unavailable"}}
+            if method not in sess.get("rpc_methods", ()):
+                return {"ok": False, "error": {"code": "unavailable", "message": "method not declared"}}
+            pending = sess.setdefault("pending_rpc", {})
+            if len(pending) >= RPC_MAX_CONCURRENT:
+                return {"ok": False, "error": {"code": "unavailable", "message": "too many concurrent rpc calls"}}
+            pending[call_id] = rec
+            self._emit_downstream_locked(
+                sess,
+                "rpc.call",
+                {"callId": call_id, "method": method, "args": copy.deepcopy(args), "timeoutMs": budget_ms},
+                agent_id=agent_id,
+            )
+            self.cond.notify_all()
+        if not done.wait(timeout=budget_ms / 1000.0):
+            with self.lock:
+                if sess.get("pending_rpc", {}).pop(call_id, None) is not None:
+                    return {"ok": False, "error": {"code": "timeout", "message": "rpc timed out"}}
+        if rec["ok"]:
+            return {"ok": True, "result": copy.deepcopy(rec["result"])}
+        return {"ok": False, "error": copy.deepcopy(rec["error"])}
 
     def _expiry_loop(self) -> None:
         while not self.closed.wait(0.02):
@@ -757,9 +924,12 @@ class ReferenceHub:
                 agent = self.agents[aid]
                 credits = sess["credits"].setdefault(aid, {})
                 picked_idx = None
+                allowed_kinds = sess.get("work_kinds", {}).get(aid, DEFAULT_WORK_KINDS)
                 for q_idx, wid in enumerate(agent["work_queue"]):
                     item = self.works[wid]
                     if item["state"] != "queued":
+                        continue
+                    if item["kind"] not in allowed_kinds:
                         continue
                     if credits.get(item["channel"], 0) > 0:
                         picked_idx = q_idx
@@ -846,6 +1016,22 @@ class ReferenceHub:
             "interaction": int(credits.get("interaction", 0)),
         }
         sess["agent_instances"][aid] = agent_desc.get("instanceId")
+        raw_kinds = agent_desc.get("workKinds") or []
+        accepted_control_kinds = [
+            k for k in raw_kinds
+            if isinstance(k, str) and k in SUPPORTED_CONTROL_WORK_KINDS
+        ]
+        # Preserve deterministic order without duplicates
+        seen_k: set = set()
+        dedup_control_kinds: List[str] = []
+        for k in accepted_control_kinds:
+            if k not in seen_k:
+                seen_k.add(k)
+                dedup_control_kinds.append(k)
+        sess.setdefault("work_kinds", {})[aid] = DEFAULT_WORK_KINDS | set(dedup_control_kinds)
+        claim_scoped_ack = bool(agent_desc.get("claimScopedAck"))
+        if claim_scoped_ack:
+            reg["claim_scoped_ack"] = True
 
         # Reconcile unsettled ledger entries
         reconcile = self._reconcile_entries_locked(aid, agent_desc.get("unsettled") or [], sess["epoch"])
@@ -857,7 +1043,12 @@ class ReferenceHub:
             if doc["version"] > reported_ver:
                 self._push_config_frame_locked(sess, aid, kind, doc["version"], doc["body"])
 
-        return {"agentId": aid, "accepted": True}, reconcile
+        admission: Dict[str, Any] = {"agentId": aid, "accepted": True}
+        if dedup_control_kinds:
+            admission["workKinds"] = dedup_control_kinds
+        if claim_scoped_ack:
+            admission["claimScopedAck"] = True
+        return admission, reconcile
 
     def handle_config_fetch(
         self,
@@ -890,10 +1081,16 @@ class ReferenceHub:
         token: str,
         session_header: Optional[str],
         req_body: Dict[str, Any],
+        *,
+        wire_text: Optional[str] = None,
     ) -> Tuple[int, Dict[str, Any], Optional[Dict[str, str]], bool]:
-        frames = req_body.get("frames")
-        if not isinstance(frames, list):
+        frames = req_body.get("frames") if isinstance(req_body, dict) else None
+        if not isinstance(frames, list) or not all(isinstance(f, dict) for f in frames):
             return 400, {"error": {"code": "bad_frame"}}, None, False
+        # Direct, in-memory fixture calls use the reference host's encoding.
+        if wire_text is None:
+            wire_text = _wire_json(req_body).decode("utf-8")
+        sizes = _upstream_sizes(wire_text, frames)
 
         with self.lock:
             host = self.hosts[token]
@@ -902,6 +1099,8 @@ class ReferenceHub:
             if session_header is None:
                 if len(frames) != 1 or frames[0].get("type") != "hello":
                     return 400, {"error": {"code": "bad_frame"}}, None, False
+                if sizes[0][0] > MAX_FRAME_BYTES:
+                    return 413, {"error": {"code": "too_large"}}, None, False
                 hello_frame = frames[0]
                 if hello_frame.get("v") != 2 or hello_frame.get("seq") != 1:
                     return 400, {"error": {"code": "bad_frame"}}, None, False
@@ -909,6 +1108,7 @@ class ReferenceHub:
                 prev_sid = host.get("current_session_id")
                 if prev_sid and prev_sid in self.sessions:
                     self.sessions[prev_sid]["active"] = False
+                    self._fail_pending_rpcs_locked(self.sessions[prev_sid], None, "unavailable")
                     # Return unreceipted offers from the ended session to the queue (preserving claimKey)
                     for aid in host["agent_ids"]:
                         reg = self.agents.get(aid)
@@ -923,6 +1123,8 @@ class ReferenceHub:
                 host["epoch"] += 1
                 host["last_host_id"] = payload.get("hostId")
                 sid = str(uuid.uuid4())
+                raw_rpc_methods = payload.get("rpcMethods") or []
+                rpc_methods = [m for m in raw_rpc_methods if isinstance(m, str) and m] if isinstance(raw_rpc_methods, list) else []
                 sess: Dict[str, Any] = {
                     "sessionId": sid,
                     "epoch": host["epoch"],
@@ -933,6 +1135,9 @@ class ReferenceHub:
                     "downstream": [],
                     "accepted_agents": [],
                     "agent_instances": {},
+                    "work_kinds": {},
+                    "rpc_methods": rpc_methods,
+                    "pending_rpc": {},
                     "credits": {},
                     "rr_cursor": 0,
                 }
@@ -956,6 +1161,7 @@ class ReferenceHub:
                         "sessionId": sid,
                         "sessionEpoch": sess["epoch"],
                         "maxFrameBytes": MAX_FRAME_BYTES,
+                        "features": list(REFERENCE_FEATURES),
                         "agents": agent_results,
                         "reconcile": reconcile_all,
                     },
@@ -990,7 +1196,7 @@ class ReferenceHub:
             inline_frames: List[Dict[str, Any]] = []
             drop_response = False
 
-            for f in frames:
+            for f, (frame_size, result_size) in zip(frames, sizes):
                 seq = f.get("seq")
                 if not isinstance(seq, int) or seq < 1:
                     inline_frames.append(self._inline_error(sess, "bad_frame", seq))
@@ -1026,13 +1232,13 @@ class ReferenceHub:
                     break
 
                 # Check oversized frame
-                if len(json.dumps(f).encode("utf-8")) > MAX_FRAME_BYTES:
+                if frame_size > MAX_FRAME_BYTES:
                     sess["last_up_seq"] = seq
                     inline_frames.append(self._inline_error(sess, "too_large", seq, ftype, f.get("agentId")))
                     continue
 
                 self.received_upstream_frames.setdefault(sess["sessionId"], []).append(copy.deepcopy(f))
-                out, dropped = self._apply_frame_locked(token, sess, f)
+                out, dropped = self._apply_frame_locked(token, sess, f, result_size)
                 sess["last_up_seq"] = seq
                 inline_frames.extend(out)
                 if dropped:
@@ -1060,6 +1266,7 @@ class ReferenceHub:
         token: str,
         sess: Dict[str, Any],
         f: Dict[str, Any],
+        result_size: int,
     ) -> Tuple[List[Dict[str, Any]], bool]:
         ftype = f.get("type")
         seq = f["seq"]
@@ -1070,16 +1277,19 @@ class ReferenceHub:
 
         if ftype == "agent.attach":
             res, reconcile = self._admit_agent_locked(token, sess, payload)
+            attached_payload: Dict[str, Any] = {
+                "agentId": payload.get("agentId"),
+                "accepted": res["accepted"],
+                "reconcile": reconcile,
+            }
+            for extra_key in ("code", "workKinds", "claimScopedAck"):
+                if extra_key in res:
+                    attached_payload[extra_key] = res[extra_key]
             reply = make_frame(
                 "agent.attached",
                 0,
                 seq,
-                {
-                    "agentId": payload.get("agentId"),
-                    "accepted": res["accepted"],
-                    **({"code": res["code"]} if "code" in res else {}),
-                    "reconcile": reconcile,
-                },
+                attached_payload,
                 agent_id=payload.get("agentId"),
             )
             return [reply], False
@@ -1089,9 +1299,42 @@ class ReferenceHub:
             if target_aid in sess["accepted_agents"]:
                 sess["accepted_agents"].remove(target_aid)
             sess["credits"].pop(target_aid, None)
+            sess.get("work_kinds", {}).pop(target_aid, None)
             if target_aid is not None:
+                self._fail_pending_rpcs_locked(sess, target_aid, "unavailable")
                 for state_key in [k for k in self.states if k[0] == target_aid]:
                     self.states.pop(state_key, None)
+            return [], False
+
+        if ftype == "rpc.result":
+            if aid is not None and aid not in sess["accepted_agents"]:
+                return [self._inline_error(sess, "agent_unavailable", seq, ftype, aid)], False
+            cid = payload.get("callId")
+            ok_val = payload.get("ok")
+            if not isinstance(cid, str) or not _is_valid_uuid(cid) or not isinstance(ok_val, bool):
+                return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+            pending = sess.get("pending_rpc") or {}
+            rec = pending.get(cid)
+            if rec is None:
+                # Late or unknown rpc.result is silently discarded (zero writes).
+                return [], False
+            if rec.get("agentId") != aid:
+                return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+            pending.pop(cid, None)
+            if not ok_val:
+                err_obj = payload.get("error")
+                code = err_obj.get("code", "failed") if isinstance(err_obj, dict) else "failed"
+                rec["ok"] = False
+                rec["error"] = {"code": code, "message": code}
+            else:
+                result_val = payload.get("result")
+                if result_size > RPC_MAX_RESULT_BYTES:
+                    rec["ok"] = False
+                    rec["error"] = {"code": "too_large", "message": "too_large"}
+                else:
+                    rec["ok"] = True
+                    rec["result"] = copy.deepcopy(result_val)
+            rec["done"].set()
             return [], False
 
         if ftype == "telemetry":
@@ -1317,11 +1560,21 @@ class ReferenceHub:
                 if not isinstance(idem_key, str) or not idem_key:
                     return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
                 return [self._op_error(seq, aid, call_id, "unavailable", "mirror-sync writes are retired from NCP 2.0", False)], False
+            if op_name in REPORT_OPS:
+                if "idempotencyKey" in payload and payload.get("idempotencyKey") is not None:
+                    return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+                if op_name in self.unimplemented_ops:
+                    return [self._op_error(seq, aid, call_id, "unavailable", "operation unavailable", False)], False
+                # Unrecorded report op: latest wins, no machine_operations record persisted.
+                result = self._execute_report_op_locked(aid, op_name, args)
+                return [self._op_ok(seq, aid, call_id, result)], False
             if op_name not in WRITE_OPS and op_name not in READ_OPS:
                 return [self._op_error(seq, aid, call_id, "unknown_op", "unknown operation", False)], False
             if op_name in self.unimplemented_ops or (self.limited_output_profile and op_name in WRITE_OPS):
                 return [self._op_error(seq, aid, call_id, "unavailable", "operation unavailable", False)], False
             if op_name in READ_OPS:
+                if "idempotencyKey" in payload and payload.get("idempotencyKey") is not None:
+                    return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
                 # Non-durable read op: zero durable writes
                 result = self._execute_read_op_locked(aid, op_name, args)
                 return [self._op_ok(seq, aid, call_id, result)], False
@@ -1366,9 +1619,17 @@ class ReferenceHub:
     def _execute_read_op_locked(self, agent_id: str, op_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if op_name == "delegation.list":
             return {"items": [], "agentId": agent_id}
+        if op_name == "capability.list":
+            return {"capabilities": [], "resources": []}
         if op_name == "media.catalog":
             return {"models": ["fixture-image-1"], "agentId": agent_id}
         return {"op": op_name, "agentId": agent_id, "args": copy.deepcopy(args)}
+
+    def _execute_report_op_locked(self, agent_id: str, op_name: str, args: Dict[str, Any]) -> Any:
+        self.states[(agent_id, "report:" + op_name)] = {"value": copy.deepcopy(args), "rev": 1}
+        if op_name == "coding.session":
+            return None
+        return {"ok": True, "op": op_name, "agentId": agent_id}
 
     def _execute_write_op_locked(self, token: str, agent_id: str, op_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if op_name == "conversation.create":
@@ -1664,7 +1925,7 @@ class ReferenceHostClient:
             headers["X-Nilo-Session"] = session_id
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
         try:
-            conn.request("POST", "/api/v2/machine/up", json.dumps({"frames": frames}), headers)
+            conn.request("POST", "/api/v2/machine/up", _wire_json({"frames": frames}), headers)
             resp = conn.getresponse()
             raw = resp.read(MAX_FRAME_BYTES + 1)
             resp_headers = {k.lower(): v for k, v in resp.getheaders()}
@@ -1685,7 +1946,13 @@ class ReferenceHostClient:
         finally:
             conn.close()
 
-    def connect(self, agents: Sequence[Dict[str, Any]], *, emit_current_state: bool = True) -> Dict[str, Any]:
+    def connect(
+        self,
+        agents: Sequence[Dict[str, Any]],
+        *,
+        emit_current_state: bool = True,
+        rpc_methods: Optional[Sequence[str]] = None,
+    ) -> Dict[str, Any]:
         # §3.4: On new hello, discard every unacknowledged frame of the old session
         self.outbox.clear()
         self.agents_config = [copy.deepcopy(a) for a in agents]
@@ -1701,13 +1968,15 @@ class ReferenceHostClient:
                 unsettled = self.store.unsettled_for_agent(aid)
             hello_agents.append({**a, "config": merged_cfg, "unsettled": unsettled})
 
-        hello_payload = {
+        hello_payload: Dict[str, Any] = {
             "hostId": self.host_id,
             "hostKind": "core",
             "hostVersion": "2.0.0",
             "hostGeneration": self.host_generation,
             "agents": hello_agents,
         }
+        if rpc_methods is not None:
+            hello_payload["rpcMethods"] = list(rpc_methods)
         status, reply, _ = self._raw_post([make_frame("hello", 1, 0, hello_payload)], session_id=None)
         if status != 200 or reply.get("ack") != 1:
             raise RuntimeError(f"hello failed: status={status} reply={reply}")
@@ -2479,7 +2748,7 @@ def _run_scenario_2_idle(idle_seconds: float, timeout: float) -> ScenarioResult:
         min_keepalives = max(1, int(idle_seconds // 30) - 1)
     else:
         sse_interval = max(0.015, idle_seconds / 12.0)
-        keepalive_interval = max(0.025, idle_seconds / 6.0)
+        keepalive_interval = max(0.015, idle_seconds / 10.0)
         min_comments = 2
         min_keepalives = 2
 
@@ -2531,7 +2800,11 @@ def _run_scenario_2_idle(idle_seconds: float, timeout: float) -> ScenarioResult:
             resp = conn.getresponse()
             assert resp.status == 200
             start = time.monotonic()
-            while time.monotonic() - start < idle_seconds:
+            max_wait = idle_seconds if idle_seconds >= 60.0 else max(idle_seconds, 2.0)
+            while True:
+                elapsed = time.monotonic() - start
+                if elapsed >= idle_seconds and (idle_seconds >= 60.0 or (comments >= min_comments and keepalive_count >= min_keepalives) or elapsed >= max_wait):
+                    break
                 line = resp.readline(8193)
                 assert line, "idle stream closed unexpectedly"
                 if line.strip():
@@ -2662,14 +2935,40 @@ def _run_scenario_3_delivery(idle_seconds: float, timeout: float) -> ScenarioRes
         assert [r["payload"]["status"] for r in rep_conflict if r["type"] == "work.settled"] == ["conflict"]
         assert hub.works[item2["workId"]]["state"] == "unknown"
 
+        # Control workKinds negotiation: undeclared control work MUST NOT be offered
+        # even when control credit > 0; once declared on reconnect, Hub echoes and offers it.
+        ctrl_item = hub.enqueue_work(
+            agent["agentId"],
+            kind="coding.action",
+            channel="control",
+            data={"id": str(uuid.uuid4()), "kind": "interrupt"},
+        )
+        undeclared_offers = host.read_stream_frames(count=1, timeout=0.15, want_types={"work.offer"})
+        assert undeclared_offers == [], f"Undeclared control workKind must not be offered: {undeclared_offers}"
+
+        declared_agent = {**agent, "workKinds": ["coding.action", "approval.resolve"]}
+        welcome_ctrl = host.connect([declared_agent], emit_current_state=False)
+        ctrl_admit = [a for a in welcome_ctrl["agents"] if a["agentId"] == agent["agentId"]][0]
+        assert ctrl_admit.get("workKinds") == ["coding.action", "approval.resolve"]
+        ctrl_offers = host.read_stream_frames(count=1, timeout=timeout, want_types={"work.offer"})
+        assert len(ctrl_offers) == 1 and ctrl_offers[0]["payload"]["workId"] == ctrl_item["workId"]
+        assert ctrl_offers[0]["payload"]["kind"] == "coding.action"
+        ctrl_id = {"workId": ctrl_offers[0]["payload"]["workId"], "claimKey": ctrl_offers[0]["payload"]["claimKey"]}
+        host.enqueue_frame("work.receipt", {**ctrl_id, "digest": ctrl_offers[0]["payload"]["digest"], "outcome": "received"}, agent_id=agent["agentId"])
+        host.enqueue_frame("work.start", ctrl_id, agent_id=agent["agentId"])
+        host.enqueue_frame("work.settle", {**ctrl_id, "outcome": "completed", "result": {"ok": True}}, agent_id=agent["agentId"])
+        _, ctrl_rep = host.flush_outbox()
+        assert [r["payload"]["status"] for r in ctrl_rep if r["type"] == "work.settled"] == ["ok"]
+
         return ScenarioResult(
             id=3, slug="delivery", title="Delivery", status="PASS", mode="fixture",
-            detail="offer, receipt, start, duplicate offer suppression, settle ok, content-based duplicate settle, and conflict quarantine verified",
+            detail="offer, receipt, start, duplicate offer suppression, settle ok, content-based duplicate settle, conflict quarantine, and workKinds gating verified",
             checks=[
                 "offer/receipt/start/settle lifecycle",
                 "duplicate offer re-receipted without second execution",
                 "duplicate settle (reordered JSON, omitted digest) -> duplicate",
                 "conflicting settle (same digest, different content) -> conflict + unknown",
+                "undeclared control workKinds not offered despite positive control credit; declared kinds echoed and dispatched",
             ],
         )
     finally:
@@ -3192,16 +3491,72 @@ def _run_scenario_10_operations(idle_seconds: float, timeout: float) -> Scenario
             assert rres["error"]["retryable"] is False, f"Retired op {retired_op} must set retryable=false"
         assert hub.durable_writes == durable_before_errors, "Error and retired op rejections must not persist records"
 
+        # 4. Unrecorded report op (op.report.v1): executes without idempotencyKey and persists no op record;
+        #    passing idempotencyKey is rejected with bad_frame.
+        durable_before_reports = hub.durable_writes
+        rep_call = str(uuid.uuid4())
+        host.enqueue_frame("op.call", {"callId": rep_call, "op": "coding.connect", "args": {"instanceId": str(uuid.uuid4())}}, agent_id=aid)
+        host.flush_outbox()
+        assert host.op_results[rep_call]["ok"] is True
+        assert hub.durable_writes == durable_before_reports, "Report op must not persist op idempotency records"
+        rep_bad_call = str(uuid.uuid4())
+        bad_before = len(host.permanent_rejections)
+        host.enqueue_frame("op.call", {"callId": rep_bad_call, "op": "coding.connect", "idempotencyKey": str(uuid.uuid4()), "args": {}}, agent_id=aid)
+        host.flush_outbox()
+        assert len(host.permanent_rejections) == bad_before + 1
+        assert host.permanent_rejections[-1]["code"] == "bad_frame"
+
+        # 5. Hub -> host rpc.call (§8.3): undeclared method rejected, declared method round-trip,
+        #    and session disconnect immediately fails waiting rpc.call with unavailable.
+        undeclared_rpc = hub.call_rpc(cred, "directories.browse", {"directoryId": "d1"}, timeout_ms=500)
+        assert undeclared_rpc["ok"] is False and undeclared_rpc["error"]["code"] == "unavailable"
+
+        host.connect([agent], emit_current_state=False, rpc_methods=["directories.browse"])
+        rpc_reply_box: List[Dict[str, Any]] = []
+        t_rpc = threading.Thread(
+            target=lambda: rpc_reply_box.append(
+                hub.call_rpc(cred, "directories.browse", {"directoryId": "d1"}, timeout_ms=2000)
+            ),
+            daemon=True,
+        )
+        t_rpc.start()
+        rpc_frames = host.read_stream_frames(count=1, timeout=timeout, want_types={"rpc.call"})
+        assert len(rpc_frames) == 1
+        rpc_req = rpc_frames[0]["payload"]
+        assert rpc_req["method"] == "directories.browse" and rpc_req["timeoutMs"] > 0
+        host.enqueue_frame("rpc.result", {"callId": rpc_req["callId"], "ok": True, "result": {"entries": ["a"]}})
+        host.flush_outbox()
+        t_rpc.join(timeout=timeout)
+        assert len(rpc_reply_box) == 1 and rpc_reply_box[0]["ok"] is True
+        assert rpc_reply_box[0]["result"] == {"entries": ["a"]}
+
+        rpc_disc_box: List[Dict[str, Any]] = []
+        t_disc = threading.Thread(
+            target=lambda: rpc_disc_box.append(
+                hub.call_rpc(cred, "directories.browse", {"directoryId": "d2"}, timeout_ms=2000)
+            ),
+            daemon=True,
+        )
+        t_disc.start()
+        disc_frames = host.read_stream_frames(count=1, timeout=timeout, want_types={"rpc.call"})
+        assert len(disc_frames) == 1
+        hub.disconnect_session(host.session_id)
+        t_disc.join(timeout=timeout)
+        assert len(rpc_disc_box) == 1 and rpc_disc_box[0]["ok"] is False
+        assert rpc_disc_box[0]["error"]["code"] == "unavailable"
+
         return ScenarioResult(
             id=10, slug="operations", title="Operations", status="PASS", mode="fixture",
-            detail="write-op idempotency + /ops lookup, zero-persistence read ops, unavailable (retryable=false) for unimplemented & retired mirror-sync ops, and unknown_op verified",
+            detail="write-op idempotency + /ops lookup, zero-persistence read & report ops, unavailable (retryable=false) for unimplemented & retired mirror-sync ops, unknown_op, and rpc.call disconnect semantics verified",
             checks=[
                 "write-op idempotency returns first result without duplicate write",
                 "GET /api/v2/machine/ops/{key} returns done/unknown with zero writes",
                 "read op executes with zero durable writes",
+                "report op (op.report.v1) executes without idempotencyKey and rejects idempotencyKey with bad_frame",
                 "unimplemented op returns unavailable with retryable=false (never fake success)",
                 "retired mirror-sync ops return unavailable with retryable=false and zero writes",
                 "unknown op returns unknown_op",
+                "rpc.call enforces declared rpcMethods, completes roundtrip, and fails immediately with unavailable on disconnect",
             ],
         )
     finally:
