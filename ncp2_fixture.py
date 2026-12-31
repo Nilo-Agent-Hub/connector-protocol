@@ -73,7 +73,6 @@ WRITE_OPS = frozenset({
     "space.item.action",
     "profile.update",
     "sticker.create",
-    "capability.resolve",
     "capability.host_key",
     "media.image.create",
     "media.speech.create",
@@ -1555,6 +1554,8 @@ class ReferenceHub:
             args = payload.get("args")
             if not call_id or not op_name or not isinstance(args, dict):
                 return [self._inline_error(sess, "bad_frame", seq, ftype, aid)], False
+            if op_name == "capability.resolve":
+                return [self._op_error(seq, aid, call_id, "unavailable", "operation unavailable", False)], False
             if op_name in RETIRED_MIRROR_OPS:
                 idem_key = payload.get("idempotencyKey")
                 if not isinstance(idem_key, str) or not idem_key:
@@ -1712,6 +1713,10 @@ class ReferenceHub:
                 "sessionRef": args.get("sessionRef", ""),
                 "state": "pending",
             }
+        if op_name == "sticker.create":
+            return {"stickerId": str(uuid.uuid4()), "attachmentId": args.get("attachmentId", "")}
+        if op_name in ("media.image.create", "media.speech.create"):
+            return {"jobId": str(uuid.uuid4()), "clientRequestId": args.get("clientRequestId", ""), "status": "running"}
         if op_name == "capability.host_key":
             return {
                 "resourceId": args.get("resourceId", str(uuid.uuid4())),
@@ -3472,12 +3477,19 @@ def _run_scenario_10_operations(idle_seconds: float, timeout: float) -> Scenario
         unimpl_call, unk_call = str(uuid.uuid4()), str(uuid.uuid4())
         host.enqueue_frame("op.call", {"callId": unimpl_call, "op": "sticker.create", "idempotencyKey": str(uuid.uuid4()), "args": {}}, agent_id=aid)
         host.enqueue_frame("op.call", {"callId": unk_call, "op": "conformance.undefined", "args": {}}, agent_id=aid)
+        resolve_call, resolve_key = str(uuid.uuid4()), str(uuid.uuid4())
+        host.enqueue_frame("op.call", {"callId": resolve_call, "op": "capability.resolve",
+                                      "idempotencyKey": resolve_key, "args": {}}, agent_id=aid)
         retired_calls = []
         for retired_op in sorted(RETIRED_MIRROR_OPS):
             rcid = str(uuid.uuid4())
             retired_calls.append((retired_op, rcid))
             host.enqueue_frame("op.call", {"callId": rcid, "op": retired_op, "idempotencyKey": str(uuid.uuid4()), "args": {}}, agent_id=aid)
         host.flush_outbox()
+        resolution = host.op_results[resolve_call]
+        assert resolution["ok"] is False and "result" not in resolution
+        assert resolution["error"]["code"] == "unavailable" and not resolution["error"]["retryable"]
+        assert resolve_key not in hub.ops_by_key and (aid, resolve_key) not in hub.ops
         assert host.op_results[unimpl_call]["ok"] is False
         assert host.op_results[unimpl_call]["error"]["code"] == "unavailable"
         assert host.op_results[unimpl_call]["error"]["retryable"] is False
