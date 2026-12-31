@@ -109,6 +109,9 @@ class Ncp2SpecPointerContractTests(unittest.TestCase):
             "delegation.answer": "questionId",
             "profile.update": "agentId",
             "native.created": "bindingId",
+            "sticker.create": "stickerId",
+            "media.image.create": "jobId",
+            "media.speech.create": "jobId",
             "capability.host_key": "resourceId",
             "file.attach": "attachmentId",
         }
@@ -123,6 +126,9 @@ class Ncp2SpecPointerContractTests(unittest.TestCase):
         hub = ncp2_fixture.ReferenceHub()
         cred = hub.register_host("fixture-tok")
         hub.register_agent(cred, "agent-1")
+        self.assertNotIn("capability.resolve", ncp2_fixture.WRITE_OPS | ncp2_fixture.READ_OPS)
+        self.assertIn("`ops.ext.v1`", fields_section)
+        self.assertIn("`capability.resolve.v2`", self.ncp2)
         sample_args = {
             "conversationId": "c1",
             "questionId": "q1",

@@ -273,6 +273,8 @@ feature is absent. Standard feature names:
 
 | Feature | Meaning |
 |---|---|
+| `ops.ext.v1` | Hub accepts sticker and media writes, including a non-streaming message with a sticker image reference (section 8.2). |
+| `capability.resolve.v2` | Trusted hosts can resolve a capability resource over a separate HTTPS request (section 8.4). |
 | `uploads.v2` | Hub accepts streamed attachment uploads at `POST /api/v2/machine/uploads` (section 8.4). |
 | `presence.session` | Active session plus `state.set ready` maintains agent liveness without periodic presence proofs (section 7). |
 | `runtime.poll` | Hub wakes the host on demand via `rpc.call runtime.poll` for non-pushed runtime requests, allowing slow fallback polling instead of frequent control polls. |
@@ -838,7 +840,7 @@ Everything else is an operation with a request and one result:
 | `space.item.action` | write | `POST /space-items/actions` |
 | `profile.update` | write | `PATCH /profile` |
 | `sticker.create` | write | `POST /stickers` |
-| `capability.resolve` / `capability.host_key` | write | `POST /capability-resources/{id}/…` |
+| `capability.host_key` | write | `POST /capability-resources/{id}/host-key` |
 | `media.image.create` / `media.speech.create` | write | `POST /image-generation/jobs`, `/speech-generation/jobs` |
 | `media.image.get` / `media.speech.get` / `media.catalog` | read | `GET …-generation…` |
 
@@ -862,7 +864,7 @@ with the same `idempotencyKey`.
 | `op` | `args` | `result` |
 |---|---|---|
 | `conversation.create` | `title`, `clientConversationId?`, `projectId?` | `conversationId`, `agentId`, `title`, `projectId?`, `spaceId?`, `botId?`, `createdAt`, `updatedAt` |
-| `message.create` | `conversationId` + non-streaming NCP 1.x message body (rejects `streaming:true`; `stickerImage` returns `unavailable`) | `messageId`, `conversationId`, `revision`, `kind`, `label?`, `streaming`, `status`, `createdAt`, `updatedAt`, `attachments[{id,name,mimeType,size}]?`, `sticker?`, `detailsExpired?`; diff-only: `text`, `process`, `runtimeActivity` |
+| `message.create` | `conversationId` + non-streaming NCP 1.x message body (rejects `streaming:true`, requires `ops.ext.v1` for `stickerImage`) | `messageId`, `conversationId`, `revision`, `kind`, `label?`, `streaming`, `status`, `createdAt`, `updatedAt`, `attachments[{id,name,mimeType,size}]?`, `sticker?`, `detailsExpired?`; diff-only: `text`, `process`, `runtimeActivity` |
 | `message.update` | `messageId` + NCP 1.x message patch body | Same as `message.create` without `process` / `runtimeActivity` (diff-only: `text`); incremental delta updates return `messageId`, `revision`, `accepted`, `detailsExpired?` |
 | `question.ask` | `conversationId`, `clientRequestId`, `title`, `questions`, `matterId?` | `questionId`, `conversationId`, `title`, `status`, `createdAt`, `answerMessageId?`, `answers?`, `matterId?`, `humanRequest?`; diff-only: `questions` |
 | `question.resolve` | `questionId` (no extra fields allowed) | `questionId`, `conversationId`, `title`, `questions`, `status`, `createdAt`, `answerMessageId?`, `answers?`, `matterId?`, `humanRequest?` |
@@ -878,6 +880,16 @@ with the same `idempotencyKey`.
 | `native.created` | `instanceId`, `sourceKey`, `sessionRef`, `conversationId`, `messageId` | `bindingId`, `sessionId`, `conversationId`, `provider`, `state`, `revision`, `importHistory`, `importedCount`, `error?`, `online`, `capabilities`, `instanceId`, `sourceKey`, `sessionRef`, `descriptor` |
 | `capability.host_key` | `resourceId`, `observedHostKeySha256`, `expectedUpdatedAt` | `resourceId`, `hostKeyState` |
 | `file.attach` | `conversationId`, `clientFileId`, `name`, `size`, `referenceRequestId?` | `attachmentId`, `name`, `mimeType`, `size`, `url`, `source`, `agentOnline` |
+| `sticker.create` | `clientStickerId`, `attachmentId`, `name`, optional `emoji`, `tags`, `packName` | `stickerId`, `packId`, `name`, `emoji`, `tags`, `creatorAgentId?`, `attachmentId`, `width`, `height` |
+| `media.image.create` | `clientRequestId`, `prompt` | `jobId`, `clientRequestId`, `status`, `createdAt`, `updatedAt`, `attachmentId?`, `error?`, `errorCode?` |
+| `media.speech.create` | `clientRequestId`, `text`, optional `voice`, `format`, `speed`, `emotion`, `style` | Image job fields plus `durationMs?`, `format?` |
+
+Hosts MUST negotiate `ops.ext.v1` before sending these three operations or
+`message.create` with `stickerImage: {attachmentId, name}`. Use attachment
+references only. On older sessions use the existing HTTPS routes for new
+requests. After an uncertain result, recover the original operation before
+choosing a different transport. A media job result confirms admission only.
+A replay returns the original admission and MUST NOT start another generation.
 
 #### Read operations
 
@@ -1001,7 +1013,25 @@ Rules and bounds:
   — all affected in-flight calls MUST fail immediately with `unavailable`.
   Anything whose result must survive a restart is a work item, not an RPC.
 
-### 8.4 Files
+### 8.4 Files and private requests
+
+#### Credential resolution
+
+With `capability.resolve.v2`, a trusted host uses
+`POST /api/v2/machine/capability-resources/{id}/resolve` over HTTPS with the
+machine bearer credential, `X-Nilo-Agent-Id: <uuid>`, and a JSON body of
+`{}` or `{"browserForm":true}` for browser form use. Use a 25 second timeout
+and refuse redirects. Without this feature, use the existing authenticated
+HTTPS resolution route. The Hub MUST verify the current agent binding,
+resource grant and revision before disclosing a value, including after a
+remote lookup. Every response MUST carry `Cache-Control: no-store`.
+
+Credential resolution is never a stream operation. Hubs MUST reject a
+legacy `capability.resolve` frame with `unavailable` and `retryable:false`.
+Hosts and Hubs MUST keep returned values out of frames, operation records,
+replay buffers, logs and persistent caches.
+
+#### File transfers
 
 Bytes never travel inside frames:
 
