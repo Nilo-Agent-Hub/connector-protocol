@@ -238,6 +238,48 @@ def _canonical_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
+def _wire_json(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _raw_values(text: str) -> Iterable[Tuple[Optional[str], str]]:
+    """Yield immediate object members or array elements of already validated JSON.
+
+    raw_decode locates the end of each value, including nested containers and
+    escaped strings. Keep the original spelling, including interior whitespace.
+    """
+    decoder = json.JSONDecoder()
+    pos = 1
+    while True:
+        while text[pos] in " \t\r\n,":
+            pos += 1
+        if text[pos] in "]}":
+            return
+        key = None
+        if text[0] == "{":
+            key, pos = decoder.raw_decode(text, pos)
+            while text[pos] in " \t\r\n:":
+                pos += 1
+        _, end = decoder.raw_decode(text, pos)
+        yield key, text[pos:end]
+        pos = end
+
+
+def _upstream_sizes(text: str, frames: List[Dict[str, Any]]) -> List[Tuple[int, int]]:
+    """Count UTF-8 bytes of each frame and its RPC result on the wire."""
+    array = dict(_raw_values(text.strip()))["frames"]
+    sizes = []
+    for frame, (_, raw) in zip(frames, _raw_values(array)):
+        size = len(raw.encode("utf-8"))
+        result_size = 0
+        if frame.get("type") == "rpc.result" and isinstance(frame.get("payload"), dict):
+            payload = dict(_raw_values(raw))["payload"]
+            result = dict(_raw_values(payload)).get("result", "")
+            result_size = len(result.encode("utf-8"))
+        sizes.append((size, result_size))
+    return sizes
+
+
 _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
@@ -447,13 +489,14 @@ class ReferenceHub:
                     return
                 raw = self.rfile.read(length) if length else b"{}"
                 try:
-                    req_body = json.loads(raw.decode("utf-8"))
+                    text = raw.decode("utf-8")
+                    req_body = json.loads(text)
                 except (UnicodeDecodeError, json.JSONDecodeError):
                     self._send_json(400, {"error": {"code": "bad_frame"}})
                     return
                 session_header = self.headers.get("X-Nilo-Session")
                 status, reply, extra_headers, drop_response = hub.handle_upstream_post(
-                    token, session_header, req_body
+                    token, session_header, req_body, wire_text=text
                 )
                 if drop_response:
                     # Simulate network drop after durable Hub application
@@ -1038,10 +1081,16 @@ class ReferenceHub:
         token: str,
         session_header: Optional[str],
         req_body: Dict[str, Any],
+        *,
+        wire_text: Optional[str] = None,
     ) -> Tuple[int, Dict[str, Any], Optional[Dict[str, str]], bool]:
-        frames = req_body.get("frames")
-        if not isinstance(frames, list):
+        frames = req_body.get("frames") if isinstance(req_body, dict) else None
+        if not isinstance(frames, list) or not all(isinstance(f, dict) for f in frames):
             return 400, {"error": {"code": "bad_frame"}}, None, False
+        # Direct, in-memory fixture calls use the reference host's encoding.
+        if wire_text is None:
+            wire_text = _wire_json(req_body).decode("utf-8")
+        sizes = _upstream_sizes(wire_text, frames)
 
         with self.lock:
             host = self.hosts[token]
@@ -1050,6 +1099,8 @@ class ReferenceHub:
             if session_header is None:
                 if len(frames) != 1 or frames[0].get("type") != "hello":
                     return 400, {"error": {"code": "bad_frame"}}, None, False
+                if sizes[0][0] > MAX_FRAME_BYTES:
+                    return 413, {"error": {"code": "too_large"}}, None, False
                 hello_frame = frames[0]
                 if hello_frame.get("v") != 2 or hello_frame.get("seq") != 1:
                     return 400, {"error": {"code": "bad_frame"}}, None, False
@@ -1145,7 +1196,7 @@ class ReferenceHub:
             inline_frames: List[Dict[str, Any]] = []
             drop_response = False
 
-            for f in frames:
+            for f, (frame_size, result_size) in zip(frames, sizes):
                 seq = f.get("seq")
                 if not isinstance(seq, int) or seq < 1:
                     inline_frames.append(self._inline_error(sess, "bad_frame", seq))
@@ -1181,13 +1232,13 @@ class ReferenceHub:
                     break
 
                 # Check oversized frame
-                if len(json.dumps(f).encode("utf-8")) > MAX_FRAME_BYTES:
+                if frame_size > MAX_FRAME_BYTES:
                     sess["last_up_seq"] = seq
                     inline_frames.append(self._inline_error(sess, "too_large", seq, ftype, f.get("agentId")))
                     continue
 
                 self.received_upstream_frames.setdefault(sess["sessionId"], []).append(copy.deepcopy(f))
-                out, dropped = self._apply_frame_locked(token, sess, f)
+                out, dropped = self._apply_frame_locked(token, sess, f, result_size)
                 sess["last_up_seq"] = seq
                 inline_frames.extend(out)
                 if dropped:
@@ -1215,6 +1266,7 @@ class ReferenceHub:
         token: str,
         sess: Dict[str, Any],
         f: Dict[str, Any],
+        result_size: int,
     ) -> Tuple[List[Dict[str, Any]], bool]:
         ftype = f.get("type")
         seq = f["seq"]
@@ -1276,8 +1328,7 @@ class ReferenceHub:
                 rec["error"] = {"code": code, "message": code}
             else:
                 result_val = payload.get("result")
-                encoded_len = len(json.dumps(result_val).encode("utf-8"))
-                if encoded_len > RPC_MAX_RESULT_BYTES:
+                if result_size > RPC_MAX_RESULT_BYTES:
                     rec["ok"] = False
                     rec["error"] = {"code": "too_large", "message": "too_large"}
                 else:
@@ -1874,7 +1925,7 @@ class ReferenceHostClient:
             headers["X-Nilo-Session"] = session_id
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
         try:
-            conn.request("POST", "/api/v2/machine/up", json.dumps({"frames": frames}), headers)
+            conn.request("POST", "/api/v2/machine/up", _wire_json({"frames": frames}), headers)
             resp = conn.getresponse()
             raw = resp.read(MAX_FRAME_BYTES + 1)
             resp_headers = {k.lower(): v for k, v in resp.getheaders()}

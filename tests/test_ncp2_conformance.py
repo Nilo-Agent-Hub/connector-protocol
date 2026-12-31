@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -596,6 +597,101 @@ class NCP2CLIModeAndLiveProbeTests(unittest.TestCase):
         self.assertEqual(offers[0]["payload"]["workId"], ctrl["workId"])
         self.assertEqual(offers[0]["payload"]["kind"], "approval.resolve")
 
+    def test_upstream_json_byte_limits(self) -> None:
+        hub = ncp2_fixture.ReferenceHub()
+        hub.start()
+        self.addCleanup(hub.close)
+        cred = hub.register_host()
+        agent = hub.register_agent(cred)
+        agent["config"] = {"declaration": 1}
+        host = ncp2_fixture.ReferenceHostClient(hub.port, cred, "wire-size")
+        host.connect([agent], emit_current_state=False, rpc_methods=["directories.browse"])
+
+        def compact(value):
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+        # A rejected hello must not replace the session used below.
+        hello = ncp2_fixture.make_frame("hello", 1, 0, {"hostId": "other", "padding": ""})
+        hello["payload"]["padding"] = "x" * (1_048_577 - len(compact(hello)))
+        status, reply, _ = host._raw_post([hello])
+        self.assertEqual(status, 413)
+        self.assertEqual(reply["error"]["code"], "too_large")
+
+        def send(*encoded_frames):
+            # Keep the exact bytes under test, including optional escapes and spaces.
+            body = b' { "frames" : [ ' + b', '.join(encoded_frames) + b' ] } '
+            conn = http.client.HTTPConnection("127.0.0.1", hub.port, timeout=5)
+            try:
+                conn.request("POST", "/api/v2/machine/up", body, {
+                    "Authorization": "Bearer " + cred, "X-Nilo-Session": host.session_id,
+                    "Content-Type": "application/json",
+                })
+                response = conn.getresponse()
+                self.assertEqual(response.status, 200)
+                return json.loads(response.read())
+            finally:
+                conn.close()
+
+        # Count just the result token. The same decoded value can fit or exceed
+        # the bound depending on how the sender encoded it.
+        limit = 262_144
+        unicode_value = {"blob": "\u4e2d" * 49_000}
+        exact = compact({"blob": "x" * (limit - 11)})
+        for name, result, size in [
+            ("utf8", compact(unicode_value), 147_011),
+            ("exact", exact, limit),
+            ("one over", compact({"blob": "x" * (limit - 10)}), limit + 1),
+            ("internal whitespace", exact[:-1] + b" }", limit + 1),
+            ("escaped", json.dumps(unicode_value, separators=(",", ":")).encode(), 294_011),
+        ]:
+            with self.subTest(result=name):
+                self.assertEqual(len(result), size)
+                answers = []
+                task = threading.Thread(target=lambda: answers.append(
+                    hub.call_rpc(cred, "directories.browse", {}, timeout_ms=5000)
+                ), daemon=True)
+                task.start()
+                call = host.read_stream_frames(count=1, timeout=2, want_types={"rpc.call"})[0]
+                frame = host.enqueue_frame("rpc.result", {
+                    "callId": call["payload"]["callId"], "ok": True, "result": None,
+                })
+                raw = compact(frame).replace(b'"result":null', b'"result": ' + result + b' ')
+                self.assertEqual(send(raw), {"ack": frame["seq"], "frames": []})
+                host.outbox.clear()
+                task.join(timeout=2)
+                self.assertFalse(task.is_alive())
+                if size <= limit:
+                    self.assertTrue(answers[0]["ok"])
+                    self.assertEqual(answers[0]["result"], json.loads(result))
+                else:
+                    self.assertFalse(answers[0]["ok"])
+                    self.assertEqual(answers[0]["error"]["code"], "too_large")
+
+        # Size each frame independently. An over-limit frame is acknowledged
+        # with an inline rejection and the next frame still executes.
+        expected_seqs = []
+        for extra in (0, 1):
+            with self.subTest(frame_extra=extra):
+                frame = host.enqueue_frame("telemetry", {"blob": "\u4e2d" * 300_000})
+                frame["payload"]["blob"] += "x" * (1_048_576 - len(compact(frame)))
+                raw = compact(frame)
+                raw = raw[:-1] + b" " * extra + b"}"
+                self.assertEqual(len(raw), 1_048_576 + extra)
+                after = host.enqueue_frame("telemetry", {"after": extra})
+                reply = send(raw, compact(after))
+                host.outbox.clear()
+                self.assertEqual(reply["ack"], after["seq"])
+                self.assertEqual(len(reply["frames"]), extra)
+                if not extra:
+                    expected_seqs.append(frame["seq"])
+                expected_seqs.append(after["seq"])
+                if extra:
+                    error = reply["frames"][0]
+                    self.assertEqual(error["type"], "error")
+                    self.assertEqual(error["payload"]["code"], "too_large")
+                    self.assertEqual(error["payload"]["refSeq"], frame["seq"])
+        self.assertEqual([f["seq"] for f in hub.telemetry_frames], expected_seqs)
+
     def test_rpc_call_limits_late_result_and_disconnect_unavailable(self) -> None:
         hub = ncp2_fixture.ReferenceHub()
         hub.start()
@@ -612,22 +708,24 @@ class NCP2CLIModeAndLiveProbeTests(unittest.TestCase):
         self.assertIs(undec["ok"], False)
         self.assertEqual(undec["error"]["code"], "unavailable")
 
-        # 2. Oversized result (> 256 KiB) fails call with too_large
-        big_box = []
-        t_big = threading.Thread(
-            target=lambda: big_box.append(hub.call_rpc(cred, "directories.browse", {"directoryId": "big"}, timeout_ms=2000)),
-            daemon=True,
-        )
-        t_big.start()
-        big_frame = host.read_stream_frames(count=1, timeout=2.0, want_types={"rpc.call"})[0]
-        host.enqueue_frame(
-            "rpc.result",
-            {"callId": big_frame["payload"]["callId"], "ok": True, "result": {"blob": "x" * (ncp2_fixture.RPC_MAX_RESULT_BYTES + 64)}},
-        )
-        host.flush_outbox()
-        t_big.join(timeout=2.0)
-        self.assertEqual(big_box[0]["ok"], False)
-        self.assertEqual(big_box[0]["error"]["code"], "too_large")
+        # 2. Both errors complete a call without ending the session.
+        for expected, response in [
+            ("denied", {"ok": False, "error": {"code": "denied"}}),
+            ("too_large", {"ok": True, "result": {"blob": "x" * (ncp2_fixture.RPC_MAX_RESULT_BYTES + 64)}}),
+        ]:
+            answers = []
+            task = threading.Thread(
+                target=lambda: answers.append(hub.call_rpc(cred, "directories.browse", {}, timeout_ms=5000)),
+                daemon=True,
+            )
+            task.start()
+            call = host.read_stream_frames(count=1, timeout=2.0, want_types={"rpc.call"})[0]
+            host.enqueue_frame("rpc.result", {"callId": call["payload"]["callId"], **response})
+            self.assertEqual(host.flush_outbox(), (200, []))
+            task.join(timeout=2.0)
+            self.assertFalse(task.is_alive())
+            self.assertFalse(answers[0]["ok"])
+            self.assertEqual(answers[0]["error"]["code"], expected)
 
         # 3. Timeout followed by late rpc.result: late result is silently discarded (no error frame)
         to_res = hub.call_rpc(cred, "directories.browse", {"directoryId": "slow"}, timeout_ms=40)

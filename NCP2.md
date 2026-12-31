@@ -65,8 +65,11 @@ Every frame in both directions is one JSON object:
 | `agentId` | Present when the frame concerns one agent. |
 | `ts` | Sender clock, milliseconds. Informational only; never used for ordering. |
 
-A frame MUST NOT exceed 1 MiB encoded; senders SHOULD keep frames under
-512 KiB. Files and attachments travel over the separate HTTPS transfer
+A frame MUST NOT exceed 1 MiB (1,048,576 bytes). Count the UTF-8 bytes of
+the JSON object as sent, from the opening `{` through the closing `}`,
+including escapes and internal whitespace. Exclude the batch wrapper and
+SSE framing. Senders SHOULD keep frames under 512 KiB.
+Files and attachments travel over the separate HTTPS transfer
 endpoints (section 8.4), never inline.
 
 ### 3.2 Hub Stream over HTTPS
@@ -939,13 +942,15 @@ use the NCP 1.x routes.
   and the Hub MUST NOT persist `machine_operations` records. An empty NCP 1.x
   `204 No Content` response yields `result: null`.
 - **Refusals.** Business refusals carry HTTP `status` in `error` (for example
-  `403`, `409`, `410`), matching the NCP 1.x route.
-- **No stale fallback after dispatch.** A host MAY fall back to the NCP 1.x
-  route ONLY when the report was never sent on the session or the Hub replied
-  `unknown_op` / `unavailable` without an HTTP `status`. Once the frame was
-  sent, if the wait times out, the session ends, or the Hub returns an error
-  without `status`, the host MUST report failure to the connector so it retries
-  with fresher state — it MUST NOT replay that older report on NCP 1.x.
+  `403`, `409`, `410`), matching the NCP 1.x route. A host MUST return that
+  refusal to the connector without falling back, regardless of the error code.
+- **Fallback.** A host MAY use the NCP 1.x route only if it never sent the
+  report on the session or the Hub explicitly replied with `unknown_op` or
+  `unavailable` without an HTTP `status`.
+- **Unconfirmed reports.** After dispatch, a timeout, a disconnect while
+  awaiting the reply, or any other error without `status` MUST be reported
+  as a failure to the connector. The host MUST NOT replay the report on
+  NCP 1.x. The connector can submit its current state in a new report.
 
 #### Retired mirror-sync write operations
 
@@ -985,7 +990,11 @@ Rules and bounds:
   peers. Results arriving after timeout or cancellation are silently discarded.
 - **Concurrency and size limits.** At most **16** concurrent in-flight
   `rpc.call` requests per host session; each `rpc.result.result` payload MUST
-  NOT exceed **256 KiB** (larger results fail the call with `too_large`).
+  NOT exceed **256 KiB** (262,144 bytes). Count the UTF-8 bytes of the
+  `result` JSON value as sent, including its own quotes or delimiters,
+  escapes and internal whitespace. Exclude the field name, surrounding
+  whitespace and envelope. Larger results fail the call with `too_large`.
+  The complete frame remains subject to section 3.1.
 - **Disconnect and detach semantics.** Calls are memory-only on both sides and
   are never retried. If the session disconnects, expires, or is replaced by a
   new `hello` — or if an agent-scoped call's agent detaches or loses admission
