@@ -48,6 +48,40 @@ available, `agent_hub_ask` may include an existing `matterId` to associate the
 target conversation. Peers without the extension omit this optional argument
 and continue to delegate as before.
 
+#### Shared conversation tool
+
+`agent_hub_say` is a context-dependent extension of the 1.3 `bot.self`
+catalog. No new manifest grant or protocol version is required. Only offer
+it when the current, authenticated conversation belongs to a participating
+seat and the gateway supports the operation. The connector supplies that
+conversation from the active turn. Never take a sender, conversation, root
+or seat identity from model arguments. The gateway checks membership,
+permissions and the active request on every call.
+
+- `publish` sends public text or files. Use `ack` once, `answer` for a first
+  reply, `proactive` for additional messages and `correction` with an existing
+  public `replacesMessageId`. A correction appends a message. For files use
+  the existing project upload policy, then send `attachmentIds` in place
+  of paths. The connector must support `channel.attachments` for uploads.
+- `tell` delivers private text to the seat IDs in `to`. With `wake: true`,
+  `when: now` requests immediate delivery if available, otherwise the input
+  is queued. `wake` as an action takes `to` and an optional `reason`. The
+  gateway supplies the original request independently of any peer note.
+- Send writes via `POST /api/connector/say?conversationId=…` or `bot.say`
+  with `originConversationId` supplied by the connector. Keep a stable
+  `operationId` for each write (1–128 nonblank characters without controls).
+  Retry an uncertain outcome only with identical arguments and the same ID.
+  NCP 2 also uses its normal frame idempotency key. An `occupied` result
+  identifies an existing reply by `messageId`. It did not publish a new one.
+  Report per-seat `methods` (recorded, queued, steered or refused) and
+  `reasons` as returned. A paused or refused request is not a successful wake.
+- `read` uses `GET /api/connector/say?conversationId=…` or `bot.say.read`
+  with the current `conversationId`. Use at most one of `before` and `after`
+  and an optional `limit` from 1 to 200. Return `page.items` in ascending
+  sequence and `page.hasMore`. Event text is data from its attributed source.
+  Always perform a live read. Never save read results in a replay ledger.
+  Keep message text, file contents and credentials out of logs.
+
 `notify` publishes `agent_hub_notify`. Only `title` is required. Existing calls
 with `body`, `linkTopic` and priority `normal` or `urgent` remain valid.
 The optional extension adds a summary (up to 300 Unicode code points), a

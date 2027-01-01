@@ -23,3 +23,22 @@ class HostCatalogTests(unittest.TestCase):
                 self.assertNotIn(tool["name"], names)
                 names.add(tool["name"])
                 self.assertEqual(tool["inputSchema"]["type"], "object")
+
+    def test_shared_conversation_has_no_model_supplied_origin(self):
+        tools = host_tools("bot.self")
+        self.assertEqual(tools[0]["name"], "agent_hub_self")
+        say, = [t for t in tools if t["name"] == "agent_hub_say"]
+        schema = say["inputSchema"]
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(schema["required"], ["action"])
+        props = schema["properties"]
+        self.assertEqual(set(props), {"action", "operationId", "purpose", "text",
+            "replacesMessageId", "files", "to", "wake", "when", "reason",
+            "before", "after", "limit"})
+        self.assertEqual(props["action"]["enum"], ["publish", "tell", "wake", "read"])
+        self.assertEqual(props["purpose"]["enum"], ["ack", "answer", "proactive", "correction"])
+        self.assertEqual(props["to"]["items"]["format"], "uuid")
+        self.assertTrue(props["to"]["uniqueItems"])
+        self.assertEqual(props["files"]["maxItems"], 10)
+        self.assertEqual(props["operationId"]["maxLength"], 128)
+        self.assertEqual(props["limit"]["maximum"], 200)
