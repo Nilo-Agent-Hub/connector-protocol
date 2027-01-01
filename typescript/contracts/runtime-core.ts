@@ -105,6 +105,9 @@ export interface RuntimeSelectionDefaults { selection: RuntimeSelection | null; 
 
 /** NCP 1.2: scopes in which the owner may choose a model (see SPEC "Runtime capability declarations"). */
 export type RuntimeModelScope = 'draft' | 'conversation' | 'defaults';
+/** Supported per-conversation workspace isolation modes. */
+export type WorkspaceMode = 'shared' | 'isolated_writable' | 'readonly_copy';
+export const workspaceModes: readonly WorkspaceMode[] = ['shared', 'isolated_writable', 'readonly_copy'];
 /** NCP 1.2: one text command the runtime understands. `newTopic` commands open a fresh Hub topic. */
 export interface RuntimeCommand { command: string; description: string; usage?: string; newTopic?: boolean }
 export const runtimeModelScopes: readonly RuntimeModelScope[] = ['draft', 'conversation', 'defaults'];
@@ -135,6 +138,8 @@ export interface RuntimeCapabilities {
   nextTurnModel?: boolean;
   /** Optional session recovery declaration shared with manifests and NCP 2 hello. */
   sessionRecovery?: SessionRecoveryCapability;
+  /** Supported per-conversation workspace isolation modes advertised by the runtime. */
+  workspaceModes?: WorkspaceMode[];
 }
 
 /** Checks the generic NCP 1.2 capability extensions; other fields are validated by the enclosing wire boundary. */
@@ -159,6 +164,10 @@ export function genericRuntimeCapabilityExtensionsError(value: Record<string, un
   }
   if ('nextTurnModel' in value && (typeof value.nextTurnModel !== 'boolean' || value.nextTurnModel && value.switchModel !== true)) return 'nextTurnModel';
   if ('sessionRecovery' in value && sessionRecoveryError(value.sessionRecovery) !== null) return 'sessionRecovery';
+  if ('workspaceModes' in value) {
+    const modes = value.workspaceModes;
+    if (!Array.isArray(modes) || modes.length > workspaceModes.length || new Set(modes).size !== modes.length || modes.some(mode => !(workspaceModes as readonly unknown[]).includes(mode))) return 'workspaceModes';
+  }
   if ('commands' in value) {
     const commands = value.commands;
     if (!Array.isArray(commands) || commands.length > RUNTIME_MAX_COMMANDS) return 'commands';

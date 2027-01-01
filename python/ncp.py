@@ -54,6 +54,8 @@ INTERACTIVE_MAX_CONTEXT_BYTES = 16 * 1024
 _INTERACTIVE_APP_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _CANONICAL_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 RUNTIME_MODEL_SCOPES = ("draft", "conversation", "defaults")
+WORKSPACE_MODES = ("shared", "isolated_writable", "readonly_copy")
+WORKSPACE_OUTCOME_STATUSES = ("ready", "unsupported", "failed")
 # Compatibility contract ids, not Connector identities or arbitrary settings namespaces.
 # Kept in this standalone SDK module so existing copied SDKs and zipapps remain self-contained.
 RUNTIME_NATIVE_SETTINGS = ("codex", "claude")
@@ -128,6 +130,42 @@ def validate_session_failure(value) -> None:
     scope = value.get("scope")
     if scope is not None and (not isinstance(scope, str) or not scope.strip() or len(scope) > 60):
         raise ValueError("scope")
+
+
+def validate_session_workspace(value) -> None:
+    """Validate a Connector-reported workspace provisioning outcome on a coding session."""
+    if value is None:
+        return
+    if not isinstance(value, dict) or not value.keys() <= {"requested", "actual", "status", "path", "reason", "baseCommit", "recreated", "notice"}:
+        raise ValueError("workspace")
+    if value.get("requested") not in WORKSPACE_MODES:
+        raise ValueError("requested")
+    status = value.get("status")
+    if status not in WORKSPACE_OUTCOME_STATUSES:
+        raise ValueError("status")
+    if "actual" not in value:
+        raise ValueError("actual")
+    actual = value["actual"]
+    if status == "ready":
+        if actual not in WORKSPACE_MODES:
+            raise ValueError("actual")
+    elif actual is not None and actual not in WORKSPACE_MODES:
+        raise ValueError("actual")
+    path = value.get("path")
+    if path is not None and (not isinstance(path, str) or not path.strip() or len(path) > 2048):
+        raise ValueError("path")
+    reason = value.get("reason")
+    if reason is not None and (not isinstance(reason, str) or not reason.strip() or len(reason) > 200):
+        raise ValueError("reason")
+    base_commit = value.get("baseCommit")
+    if base_commit is not None and (not isinstance(base_commit, str) or not base_commit.strip() or len(base_commit) > 64):
+        raise ValueError("baseCommit")
+    recreated = value.get("recreated")
+    if recreated is not None and not isinstance(recreated, bool):
+        raise ValueError("recreated")
+    notice = value.get("notice")
+    if notice is not None and (not isinstance(notice, str) or not notice.strip() or len(notice) > 1000):
+        raise ValueError("notice")
 
 
 def _bounded_text(value) -> bool:
@@ -303,6 +341,12 @@ def validate_generic_runtime_capabilities(capabilities: dict) -> None:
             raise ValueError("nextTurnModel")
     if "sessionRecovery" in capabilities:
         validate_session_recovery(capabilities["sessionRecovery"])
+    if "workspaceModes" in capabilities:
+        modes = capabilities["workspaceModes"]
+        if (not isinstance(modes, list) or len(modes) > len(WORKSPACE_MODES)
+                or len(set(map(str, modes))) != len(modes)
+                or any(not isinstance(mode, str) or mode not in WORKSPACE_MODES for mode in modes)):
+            raise ValueError("workspaceModes")
     if "commands" in capabilities:
         commands = capabilities["commands"]
         if not isinstance(commands, list) or len(commands) > RUNTIME_MAX_COMMANDS:

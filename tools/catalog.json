@@ -2,10 +2,16 @@
   "agent.delegation": [
     {
       "name": "agent_hub_agents",
-      "description": "List the Agents you may delegate to, with availability and projects. Use the returned handle as the target of agent_hub_ask.",
+      "description": "List the Agents you may delegate to, with availability, projects, supported workspace modes, and model counts. Use the returned handle as the target of agent_hub_ask. To inspect the full available models and reasoning efforts for a specific Agent before setting runtimeSelection, call again with target set to that Agent's handle.",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "target": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional target handle. When supplied, returns only that authorized Agent with its full available models list."
+          }
+        },
         "additionalProperties": false
       }
     },
@@ -40,6 +46,59 @@
           "targetConversationId": {
             "type": "string",
             "format": "uuid"
+          },
+          "runtimeSelection": {
+            "type": "object",
+            "description": "Optional per-delegation model and reasoning effort override for a new topic. Rejected when continuing an existing topic or unsupported by the target.",
+            "properties": {
+              "model": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "provider": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "model",
+                  "provider"
+                ],
+                "additionalProperties": false
+              },
+              "effort": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "required": [
+              "model"
+            ],
+            "additionalProperties": false
+          },
+          "workspace": {
+            "type": "object",
+            "description": "Optional working directory requirement for a new topic (shared, isolated_writable, readonly_copy). Rejected when continuing an existing topic or unsupported by the target.",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "shared",
+                  "isolated_writable",
+                  "readonly_copy"
+                ]
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false
           },
           "brief": {
             "type": "object",

@@ -118,3 +118,46 @@ func TestValidateSessionFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateWorkspaceContract(t *testing.T) {
+	for _, mode := range WorkspaceModes {
+		if err := ValidateWorkspaceRequirement(map[string]any{"mode": mode}); err != nil {
+			t.Fatalf("valid mode %s rejected: %v", mode, err)
+		}
+	}
+	for _, badReq := range []map[string]any{nil, {}, {"mode": "copy"}, {"mode": "shared", "extra": 1}} {
+		if ValidateWorkspaceRequirement(badReq) == nil {
+			t.Fatalf("accepted invalid workspace requirement %v", badReq)
+		}
+	}
+	good := []map[string]any{
+		{"requested": "shared", "actual": "shared", "status": "ready", "path": "/repo"},
+		{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "path": "/tmp/wt", "baseCommit": "abc1234", "recreated": true, "notice": "Recreated after missing dir."},
+		{"requested": "readonly_copy", "actual": nil, "status": "unsupported", "reason": "readonly_copy_unsupported_as_root"},
+		{"requested": "isolated_writable", "actual": nil, "status": "failed", "reason": "disk full"},
+	}
+	for _, v := range good {
+		if err := ValidateSessionWorkspace(v); err != nil {
+			t.Fatalf("%v: %v", v, err)
+		}
+	}
+	bad := []map[string]any{
+		nil,
+		{},
+		{"requested": "shared", "status": "ready"},
+		{"requested": "shared", "actual": nil, "status": "ready"},
+		{"requested": "bad", "actual": "shared", "status": "ready"},
+		{"requested": "shared", "actual": "shared", "status": "unknown"},
+		{"requested": "shared", "actual": "shared", "status": "ready", "extra": true},
+		{"requested": "shared", "actual": "shared", "status": "ready", "reason": "   "},
+		{"requested": "shared", "actual": "shared", "status": "ready", "path": ""},
+		{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "recreated": "yes"},
+		{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "baseCommit": "   "},
+		{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "notice": "   "},
+	}
+	for _, v := range bad {
+		if ValidateSessionWorkspace(v) == nil {
+			t.Fatalf("accepted invalid session workspace %v", v)
+		}
+	}
+}

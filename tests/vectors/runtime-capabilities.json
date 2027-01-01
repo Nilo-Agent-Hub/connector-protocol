@@ -19,7 +19,10 @@
     {"sessionRecovery": {"resumeByRef": true, "onMissing": "require_decision"}},
     {"sessionRecovery": {"resumeByRef": false}},
     {"sessionRecovery": {"resumeByRef": false, "onMissing": "new_session_with_notice"}},
-    {"sessionRecovery": {"resumeByRef": false, "onMissing": "require_decision"}}
+    {"sessionRecovery": {"resumeByRef": false, "onMissing": "require_decision"}},
+    {"workspaceModes": []},
+    {"workspaceModes": ["shared"]},
+    {"workspaceModes": ["shared", "isolated_writable", "readonly_copy"]}
   ],
   "invalid": [
     {"reviewUncommitted": true},
@@ -69,7 +72,12 @@
     {"sessionRecovery": {"resumeByRef": true, "onMissing": null}},
     {"sessionRecovery": {"resumeByRef": true, "onMissing": ""}},
     {"sessionRecovery": {"resumeByRef": false, "onMissing": "silent_rebind"}},
-    {"sessionRecovery": {"resumeByRef": true, "extra": true}}
+    {"sessionRecovery": {"resumeByRef": true, "extra": true}},
+    {"workspaceModes": null},
+    {"workspaceModes": "shared"},
+    {"workspaceModes": ["shared", "shared"]},
+    {"workspaceModes": ["unknown"]},
+    {"workspaceModes": [1]}
   ],
   "newTopic": {
     "commands": [{"command": "/new", "description": "New topic", "newTopic": true}, {"command": "/stop", "description": "Stop"}],

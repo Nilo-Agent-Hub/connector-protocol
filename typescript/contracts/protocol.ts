@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { CodexSelection } from './codex-settings.js';
-import type { ClaudeSelection, RuntimeSelection } from './runtime.js';
+import type { ClaudeSelection, RuntimeSelection, WorkspaceMode } from './runtime.js';
 import type { StickerMessageContent } from './stickers.js';
 export const PROTOCOL_VERSION = 1;
 export type AgentKind = "hermes" | "openclaw" | "nanobot" | "codex" | "claude" | "qoder" | "pi" | "qwenwork" | "custom";
@@ -60,6 +60,10 @@ export interface Agent extends AvatarProfile {
   lastSeenAt: string | null;
   createdAt: string;
 }
+/** Requested per-conversation workspace isolation requirement; executed by the host runtime. */
+export interface ConversationWorkspace {
+  mode: WorkspaceMode;
+}
 export interface Conversation {
   /** Present for native history, including revoked bindings that remain read-only. */
   nativeBindingId?: string | null;
@@ -71,6 +75,8 @@ export interface Conversation {
   /** Host reported project metadata for coding conversations. */
   projectName?: string;
   projectPath?: string;
+  /** Requested workspace isolation mode; Hub expresses the requirement, Link executes it. */
+  workspace?: ConversationWorkspace;
   /** Frozen initial selection; apply once when opening a new native session. */
   runtimeSelection?: RuntimeSelection;
   /** Legacy initial selection; confirmed current settings come from runtime reports. */

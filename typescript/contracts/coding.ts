@@ -9,15 +9,28 @@ export interface TurnRuntime {
 }
 /** Classified reason of a failed turn; unknown reasons read as unclassified. */
 export interface SessionFailure {
-  reason: 'quota' | 'session_missing' | (string & {});
+  reason: 'quota' | 'session_missing' | 'workspace_unsupported' | 'workspace_failed' | (string & {});
   /** RFC 3339; null when the runtime did not say. */
   resetsAt?: string | null;
   /** Short display label of the allowance, at most 60 characters. */
   scope?: string | null;
 }
+export type WorkspaceOutcomeStatus = 'ready' | 'unsupported' | 'failed';
+export interface SessionWorkspaceResult {
+  requested: WorkspaceMode;
+  actual: WorkspaceMode | null;
+  status: WorkspaceOutcomeStatus;
+  path?: string | null;
+  reason?: string | null;
+  baseCommit?: string | null;
+  recreated?: boolean;
+  notice?: string | null;
+}
 export interface CodingSession {
   /** Only with `state: 'failed'`. */
   failure?: SessionFailure | null;
+  /** Actual workspace provisioning outcome reported by the runtime for this session. */
+  workspace?: SessionWorkspaceResult | null;
   /** Native values for the current or most recent turn. */
   turnRuntime?: TurnRuntime | null;
   inputMessageIds?: string[];
@@ -104,4 +117,4 @@ export interface CodingView {
   defaultProjectId?: string | null;
   session: CodingSession | null; environment?: RuntimeEnvironment; approvals: CodingApproval[];
 }
-import type { RuntimeEnvironment } from './runtime.js';
+import type { RuntimeEnvironment, WorkspaceMode } from './runtime.js';

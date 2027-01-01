@@ -13,6 +13,12 @@ import (
 // RuntimeModelScopes are the NCP 1.2 scopes in which an owner may choose a model.
 var RuntimeModelScopes = []string{"draft", "conversation", "defaults"}
 
+// WorkspaceModes are the supported per-conversation workspace isolation modes.
+var WorkspaceModes = []string{"shared", "isolated_writable", "readonly_copy"}
+
+// WorkspaceOutcomeStatuses are the valid Connector-reported workspace statuses.
+var WorkspaceOutcomeStatuses = []string{"ready", "unsupported", "failed"}
+
 const RuntimeMaxInputLength = 1000000
 const RuntimeMaxCommands = 64
 
@@ -29,7 +35,7 @@ var settingKey = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
 var runtimeCommand = regexp.MustCompile(`^/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 // GenericRuntimeCapabilityExtensionKeys are the provider-independent NCP 1.2+ capability fields.
-var GenericRuntimeCapabilityExtensionKeys = []string{"maxInputLength", "modelScopes", "commands", "boundSessionSettings", "nextTurnSettings", "nextTurnModel", "reviewUncommitted", "liveTurnSettings", "sessionRecovery"}
+var GenericRuntimeCapabilityExtensionKeys = []string{"maxInputLength", "modelScopes", "commands", "boundSessionSettings", "nextTurnSettings", "nextTurnModel", "reviewUncommitted", "liveTurnSettings", "sessionRecovery", "workspaceModes"}
 
 // ValidateGenericRuntimeCapabilityExtensions checks provider-independent NCP 1.2
 // capability extensions. The enclosing wire boundary validates all other keys.
@@ -114,6 +120,20 @@ func ValidateGenericRuntimeCapabilityExtensions(capabilities map[string]any) err
 		}
 		if err := ValidateSessionRecovery(raw); err != nil {
 			return err
+		}
+	}
+	if value, ok := capabilities["workspaceModes"]; ok {
+		modes, ok := value.([]any)
+		if !ok || len(modes) > len(WorkspaceModes) {
+			return fmt.Errorf("invalid workspaceModes")
+		}
+		seen := map[string]bool{}
+		for _, raw := range modes {
+			mode, ok := raw.(string)
+			if !ok || seen[mode] || !contains(WorkspaceModes, mode) {
+				return fmt.Errorf("invalid workspaceModes")
+			}
+			seen[mode] = true
 		}
 	}
 	if value, ok := capabilities["commands"]; ok {
@@ -244,6 +264,83 @@ func ValidateSessionFailure(o map[string]any) error {
 		s, ok := v.(string)
 		if !ok || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > 60 {
 			return fmt.Errorf("invalid failure scope")
+		}
+	}
+	return nil
+}
+
+// ValidateWorkspaceRequirement validates a conversation-level workspace requirement.
+func ValidateWorkspaceRequirement(o map[string]any) error {
+	if o == nil || len(o) != 1 {
+		return fmt.Errorf("invalid workspace requirement")
+	}
+	mode, ok := o["mode"].(string)
+	if !ok || !contains(WorkspaceModes, mode) {
+		return fmt.Errorf("invalid workspace mode")
+	}
+	return nil
+}
+
+// ValidateSessionWorkspace validates a Connector-reported workspace outcome on a coding session.
+func ValidateSessionWorkspace(o map[string]any) error {
+	if o == nil {
+		return fmt.Errorf("invalid session workspace")
+	}
+	for key := range o {
+		if !contains([]string{"requested", "actual", "status", "path", "reason", "baseCommit", "recreated", "notice"}, key) {
+			return fmt.Errorf("invalid workspace key %s", key)
+		}
+	}
+	requested, ok := o["requested"].(string)
+	if !ok || !contains(WorkspaceModes, requested) {
+		return fmt.Errorf("invalid workspace requested")
+	}
+	status, ok := o["status"].(string)
+	if !ok || !contains(WorkspaceOutcomeStatuses, status) {
+		return fmt.Errorf("invalid workspace status")
+	}
+	actual, hasActual := o["actual"]
+	if !hasActual {
+		return fmt.Errorf("missing workspace actual")
+	}
+	if status == "ready" {
+		actualStr, ok := actual.(string)
+		if !ok || !contains(WorkspaceModes, actualStr) {
+			return fmt.Errorf("invalid workspace actual")
+		}
+	} else if actual != nil {
+		actualStr, ok := actual.(string)
+		if !ok || !contains(WorkspaceModes, actualStr) {
+			return fmt.Errorf("invalid workspace actual")
+		}
+	}
+	if v := o["path"]; v != nil {
+		s, ok := v.(string)
+		if !ok || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > 2048 {
+			return fmt.Errorf("invalid workspace path")
+		}
+	}
+	if v := o["reason"]; v != nil {
+		s, ok := v.(string)
+		if !ok || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > 200 {
+			return fmt.Errorf("invalid workspace reason")
+		}
+	}
+	if v := o["baseCommit"]; v != nil {
+		s, ok := v.(string)
+		if !ok || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > 64 {
+			return fmt.Errorf("invalid workspace baseCommit")
+		}
+	}
+	if v, exists := o["recreated"]; exists && v != nil {
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("invalid workspace recreated")
+		}
+	}
+	if v := o["notice"]; v != nil {
+		s, ok := v.(string)
+		if !ok || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > 1000 {
+			return fmt.Errorf("invalid workspace notice")
 		}
 	}
 	return nil
