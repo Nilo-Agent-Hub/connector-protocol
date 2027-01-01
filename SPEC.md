@@ -1441,9 +1441,17 @@ only.
 
 - `shared`: run directly in the bound project's shared working directory.
 - `isolated_writable`: provision an isolated writable working directory for the
-  conversation (for example, a dedicated Git worktree outside the shared tree).
+  conversation (for example, a dedicated Git worktree outside the shared tree),
+  materialized from committed repository state (`HEAD`).
 - `readonly_copy`: provision an isolated read-only snapshot of the project for
-  the conversation.
+  the conversation, materialized from committed repository state (`HEAD`).
+  Real guarantee: the original shared project directory is never modified. On
+  POSIX systems, read-only enforcement uses file mode bits (`chmod a-w`), so
+  the same OS user can restore write permissions; it is an accidental-edit
+  guard, not an OS security boundary. Runtimes running as `uid 0` (root)
+  bypass POSIX write-permission bits and must not advertise `readonly_copy` in
+  `workspaceModes` and must reject `readonly_copy` requests with
+  `status: "unsupported"`.
 
 Hub expresses the requirement on a new conversation as
 `conversation.workspace: {"mode": "shared" | "isolated_writable" | "readonly_copy"}`
@@ -1457,14 +1465,26 @@ workspace before starting native work and reports the actual outcome on
 `CodingSession.workspace`:
 
 ```json
-{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "path": "/path/to/worktree"}
+{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "path": "/path/to/worktree", "baseCommit": "abc1234"}
 ```
 
 - `status` is `ready`, `unsupported`, or `failed`.
 - When `status` is `ready`, `actual` must name the provisioned mode (and match
   `requested`).
+- Optional `baseCommit` reports the commit identifier the isolated workspace
+  was created from. Optional `recreated` (`true`) indicates a previously
+  provisioned workspace directory was missing on disk and had to be recreated
+  (meaning any unsaved contents in the old directory are gone). Optional
+  `notice` carries a concise status warning for the operator or executor (for
+  example, that the workspace was recreated or that the shared directory had
+  uncommitted changes not included in the isolated copy).
 - When the Connector cannot satisfy the requested mode, it must report
   `status: "unsupported"` (or `"failed"`), `actual: null`, and a concise
   `reason`, fail the session with `failure.reason: "workspace_unsupported"` (or
   `"workspace_failed"`), and must never silently execute in the shared working
   directory.
+- Isolated workspace cleanup must be loss-free: a Connector may automatically
+  remove an isolated writable workspace only after the conversation is deleted
+  or archived, the workspace has no uncommitted or untracked changes, and its
+  `HEAD` commit is already contained in a local or remote branch; otherwise it
+  must retain the directory and record its path and retention reason.

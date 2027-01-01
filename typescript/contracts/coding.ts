@@ -22,6 +22,9 @@ export interface SessionWorkspaceResult {
   status: WorkspaceOutcomeStatus;
   path?: string | null;
   reason?: string | null;
+  baseCommit?: string | null;
+  recreated?: boolean;
+  notice?: string | null;
 }
 export interface CodingSession {
   /** Only with `state: 'failed'`. */

@@ -53,6 +53,7 @@ class RuntimeCapabilityBoundaryTests(unittest.TestCase):
         for good in [
             None,
             {"requested": "shared", "actual": "shared", "status": "ready", "path": "/repo"},
+            {"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "path": "/wt", "baseCommit": "abc1234", "recreated": True, "notice": "recreated"},
             {"requested": "isolated_writable", "actual": None, "status": "unsupported", "reason": "not_a_git_repository"},
             {"requested": "readonly_copy", "actual": None, "status": "failed", "reason": "copy error"},
         ]:
@@ -65,6 +66,8 @@ class RuntimeCapabilityBoundaryTests(unittest.TestCase):
             {"requested": "bad", "actual": "shared", "status": "ready"},
             {"requested": "shared", "actual": "shared", "status": "ready", "extra": 1},
             {"requested": "shared", "actual": "shared", "status": "ready", "path": " "},
+            {"requested": "shared", "actual": "shared", "status": "ready", "recreated": "yes"},
+            {"requested": "shared", "actual": "shared", "status": "ready", "notice": " "},
         ]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 validate_session_workspace(bad)

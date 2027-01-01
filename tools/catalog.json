@@ -2,10 +2,16 @@
   "agent.delegation": [
     {
       "name": "agent_hub_agents",
-      "description": "List the Agents you may delegate to, with availability and projects. Use the returned handle as the target of agent_hub_ask.",
+      "description": "List the Agents you may delegate to, with availability, projects, supported workspace modes, and model counts. Use the returned handle as the target of agent_hub_ask. To inspect the full available models and reasoning efforts for a specific Agent before setting runtimeSelection, call again with target set to that Agent's handle.",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "target": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional target handle. When supplied, returns only that authorized Agent with its full available models list."
+          }
+        },
         "additionalProperties": false
       }
     },

@@ -136,7 +136,7 @@ def validate_session_workspace(value) -> None:
     """Validate a Connector-reported workspace provisioning outcome on a coding session."""
     if value is None:
         return
-    if not isinstance(value, dict) or not value.keys() <= {"requested", "actual", "status", "path", "reason"}:
+    if not isinstance(value, dict) or not value.keys() <= {"requested", "actual", "status", "path", "reason", "baseCommit", "recreated", "notice"}:
         raise ValueError("workspace")
     if value.get("requested") not in WORKSPACE_MODES:
         raise ValueError("requested")
@@ -157,6 +157,15 @@ def validate_session_workspace(value) -> None:
     reason = value.get("reason")
     if reason is not None and (not isinstance(reason, str) or not reason.strip() or len(reason) > 200):
         raise ValueError("reason")
+    base_commit = value.get("baseCommit")
+    if base_commit is not None and (not isinstance(base_commit, str) or not base_commit.strip() or len(base_commit) > 64):
+        raise ValueError("baseCommit")
+    recreated = value.get("recreated")
+    if recreated is not None and not isinstance(recreated, bool):
+        raise ValueError("recreated")
+    notice = value.get("notice")
+    if notice is not None and (not isinstance(notice, str) or not notice.strip() or len(notice) > 1000):
+        raise ValueError("notice")
 
 
 def _bounded_text(value) -> bool:

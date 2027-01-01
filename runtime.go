@@ -287,7 +287,7 @@ func ValidateSessionWorkspace(o map[string]any) error {
 		return fmt.Errorf("invalid session workspace")
 	}
 	for key := range o {
-		if !contains([]string{"requested", "actual", "status", "path", "reason"}, key) {
+		if !contains([]string{"requested", "actual", "status", "path", "reason", "baseCommit", "recreated", "notice"}, key) {
 			return fmt.Errorf("invalid workspace key %s", key)
 		}
 	}
@@ -324,6 +324,23 @@ func ValidateSessionWorkspace(o map[string]any) error {
 		s, ok := v.(string)
 		if !ok || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > 200 {
 			return fmt.Errorf("invalid workspace reason")
+		}
+	}
+	if v := o["baseCommit"]; v != nil {
+		s, ok := v.(string)
+		if !ok || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > 64 {
+			return fmt.Errorf("invalid workspace baseCommit")
+		}
+	}
+	if v, exists := o["recreated"]; exists && v != nil {
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("invalid workspace recreated")
+		}
+	}
+	if v := o["notice"]; v != nil {
+		s, ok := v.(string)
+		if !ok || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > 1000 {
+			return fmt.Errorf("invalid workspace notice")
 		}
 	}
 	return nil

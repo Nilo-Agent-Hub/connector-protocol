@@ -132,8 +132,8 @@ func TestValidateWorkspaceContract(t *testing.T) {
 	}
 	good := []map[string]any{
 		{"requested": "shared", "actual": "shared", "status": "ready", "path": "/repo"},
-		{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "path": "/tmp/wt"},
-		{"requested": "readonly_copy", "actual": nil, "status": "unsupported", "reason": "not_a_git_repository"},
+		{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "path": "/tmp/wt", "baseCommit": "abc1234", "recreated": true, "notice": "Recreated after missing dir."},
+		{"requested": "readonly_copy", "actual": nil, "status": "unsupported", "reason": "readonly_copy_unsupported_as_root"},
 		{"requested": "isolated_writable", "actual": nil, "status": "failed", "reason": "disk full"},
 	}
 	for _, v := range good {
@@ -151,6 +151,9 @@ func TestValidateWorkspaceContract(t *testing.T) {
 		{"requested": "shared", "actual": "shared", "status": "ready", "extra": true},
 		{"requested": "shared", "actual": "shared", "status": "ready", "reason": "   "},
 		{"requested": "shared", "actual": "shared", "status": "ready", "path": ""},
+		{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "recreated": "yes"},
+		{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "baseCommit": "   "},
+		{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "notice": "   "},
 	}
 	for _, v := range bad {
 		if ValidateSessionWorkspace(v) == nil {
