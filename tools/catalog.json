@@ -1073,6 +1073,105 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "agent_hub_say",
+      "description": "In a shared conversation, publish to the owner, tell selected seats privately, wake them with the original request, or read events by sequence (before or after). An occupied reply was not sent.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "publish",
+              "tell",
+              "wake",
+              "read"
+            ]
+          },
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "Required for writes. Retry an uncertain write with the same ID and arguments."
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "ack",
+              "answer",
+              "proactive",
+              "correction"
+            ],
+            "description": "For publish. Only one ack and first answer per request."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 256000,
+            "description": "Public for publish, private for tell (up to 64000 bytes)."
+          },
+          "replacesMessageId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Required for correction. The original message remains visible."
+          },
+          "files": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "description": "For publish only. Non-hidden project files, up to 25 MB each."
+          },
+          "to": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Recipient seat IDs for tell or wake."
+          },
+          "wake": {
+            "type": "boolean",
+            "description": "For tell, also wake the recipients. Defaults to false."
+          },
+          "when": {
+            "type": "string",
+            "enum": [
+              "now",
+              "next"
+            ],
+            "description": "For tell with wake, request immediate delivery or enqueue."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 64000,
+            "description": "Optional note for wake. The host supplies the original request."
+          },
+          "before": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "after": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }
