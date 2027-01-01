@@ -1412,6 +1412,12 @@ reason the owner can act on, next to the free-text `error`:
   session (`sessionRef`) no longer exists (see "Reference dispatch" above and
   [NCP2.md](NCP2.md) section 5.3). Retain the reference and wait for an
   explicit owner decision rather than silently rebinding.
+- `reason` is `workspace_unsupported`: the runtime cannot satisfy the
+  conversation's requested workspace isolation mode (for example, the project
+  is not a Git repository or the platform cannot enforce read-only isolation).
+  The Connector must fail closed and must never silently fall back to `shared`.
+- `reason` is `workspace_failed`: provisioning the requested workspace failed
+  due to a host or filesystem error.
 - `resetsAt` is an RFC 3339 time when the runtime said the allowance returns,
   or null when it did not say. Convert relative native wording ("resets in
   3h59m46s") against the observation time.
@@ -1425,3 +1431,40 @@ reject unknown session keys. Report `failure` only with `state: "failed"` and on
 signal or an exact native notice; do not infer it from model prose. Omit the
 field or send null otherwise. Readers must accept sessions without it and must
 treat an unknown `reason` as an unclassified failure.
+
+### Conversation workspace requirements and outcomes (optional)
+
+A coding runtime may declare `capabilities.workspaceModes` in its runtime
+report as a list of unique values from `shared`, `isolated_writable`, and
+`readonly_copy`. Omitting `workspaceModes` implies legacy `shared` behavior
+only.
+
+- `shared`: run directly in the bound project's shared working directory.
+- `isolated_writable`: provision an isolated writable working directory for the
+  conversation (for example, a dedicated Git worktree outside the shared tree).
+- `readonly_copy`: provision an isolated read-only snapshot of the project for
+  the conversation.
+
+Hub expresses the requirement on a new conversation as
+`conversation.workspace: {"mode": "shared" | "isolated_writable" | "readonly_copy"}`
+and includes it in deliveries. Hub does not interpret Git or host filesystem
+layout; it validates the requested mode against the runtime's declared
+`workspaceModes` and rejects unsupported requests rather than substituting
+`shared`.
+
+When a Connector receives `conversation.workspace`, it provisions the required
+workspace before starting native work and reports the actual outcome on
+`CodingSession.workspace`:
+
+```json
+{"requested": "isolated_writable", "actual": "isolated_writable", "status": "ready", "path": "/path/to/worktree"}
+```
+
+- `status` is `ready`, `unsupported`, or `failed`.
+- When `status` is `ready`, `actual` must name the provisioned mode (and match
+  `requested`).
+- When the Connector cannot satisfy the requested mode, it must report
+  `status: "unsupported"` (or `"failed"`), `actual: null`, and a concise
+  `reason`, fail the session with `failure.reason: "workspace_unsupported"` (or
+  `"workspace_failed"`), and must never silently execute in the shared working
+  directory.

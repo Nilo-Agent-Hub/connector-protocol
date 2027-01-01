@@ -41,6 +41,59 @@
             "type": "string",
             "format": "uuid"
           },
+          "runtimeSelection": {
+            "type": "object",
+            "description": "Optional per-delegation model and reasoning effort override for a new topic. Rejected when continuing an existing topic or unsupported by the target.",
+            "properties": {
+              "model": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "provider": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "model",
+                  "provider"
+                ],
+                "additionalProperties": false
+              },
+              "effort": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "required": [
+              "model"
+            ],
+            "additionalProperties": false
+          },
+          "workspace": {
+            "type": "object",
+            "description": "Optional working directory requirement for a new topic (shared, isolated_writable, readonly_copy). Rejected when continuing an existing topic or unsupported by the target.",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "shared",
+                  "isolated_writable",
+                  "readonly_copy"
+                ]
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "additionalProperties": false
+          },
           "brief": {
             "type": "object",
             "properties": {

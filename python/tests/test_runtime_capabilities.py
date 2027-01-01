@@ -46,3 +46,25 @@ class RuntimeCapabilityBoundaryTests(unittest.TestCase):
             self.assertTrue(is_ncp2_retired_mirror_op(op))
         for op in vectors["activeOps"]:
             self.assertFalse(is_ncp2_retired_mirror_op(op))
+
+    def test_session_workspace_validation(self):
+        from ncp import validate_session_workspace
+
+        for good in [
+            None,
+            {"requested": "shared", "actual": "shared", "status": "ready", "path": "/repo"},
+            {"requested": "isolated_writable", "actual": None, "status": "unsupported", "reason": "not_a_git_repository"},
+            {"requested": "readonly_copy", "actual": None, "status": "failed", "reason": "copy error"},
+        ]:
+            with self.subTest(good=good):
+                validate_session_workspace(good)
+        for bad in [
+            {},
+            {"requested": "shared", "status": "ready"},
+            {"requested": "shared", "actual": None, "status": "ready"},
+            {"requested": "bad", "actual": "shared", "status": "ready"},
+            {"requested": "shared", "actual": "shared", "status": "ready", "extra": 1},
+            {"requested": "shared", "actual": "shared", "status": "ready", "path": " "},
+        ]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                validate_session_workspace(bad)
