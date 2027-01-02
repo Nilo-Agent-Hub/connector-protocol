@@ -114,3 +114,54 @@ func TestValidateInteractiveMessageContext(t *testing.T) {
 		t.Fatal("expected unknown field rejection")
 	}
 }
+
+func TestInlinePublishContract(t *testing.T) {
+	defaults := AttachmentArtifactInput{Role: "interactive", App: &InteractiveAppInput{Presentation: "card", AgentState: "none"}}
+	a, _ := CanonicalArtifactMetaJSON(defaults)
+	b, _ := CanonicalArtifactMetaJSON(AttachmentArtifactInput{Role: "interactive"})
+	if !bytes.Equal(a, b) || bytes.Contains(a, []byte("presentation")) {
+		t.Fatalf("default digest changed: %s %s", a, b)
+	}
+	for _, app := range []InteractiveAppInput{{Presentation: "stage"}, {AgentState: "publish"}, {AppID: "a", AgentState: "read"}} {
+		if _, err := NormalizeAndValidateAttachmentArtifact(AttachmentArtifactInput{Role: "interactive", App: &app}); err == nil {
+			t.Fatalf("accepted %+v", app)
+		}
+	}
+	app := InteractiveAppInput{Presentation: "inline", AgentState: "publish", AppID: "canvas"}
+	normalized, err := NormalizeAndValidateAttachmentArtifact(AttachmentArtifactInput{Role: "interactive", App: &app})
+	if err != nil || normalized.App.Presentation != "inline" || normalized.App.AgentState != "publish" {
+		t.Fatal(normalized, err)
+	}
+	tools, err := HostTools(InteractiveStateCapability)
+	if err != nil || len(tools) != 1 || !bytes.Contains(tools[0], []byte("agent_hub_app_state")) {
+		t.Fatal(err)
+	}
+}
+
+func TestInteractiveStatePublishValidation(t *testing.T) {
+	version, revision := 1, int64(0)
+	in := InteractiveStatePublish{ArtifactAttachmentID: "AAAAAAAA-1111-4111-8111-111111111111", OperationID: "op-1", ExpectedVersion: &version, ExpectedRevision: &revision, Content: []byte(`{ "z": 9007199254740993, "a": "<" }`)}
+	got, err := in.Normalize()
+	if err != nil || string(got.Content) != `{"a":"<","z":9007199254740993}` || got.ArtifactAttachmentID != strings.ToLower(in.ArtifactAttachmentID) {
+		t.Fatal(got, err)
+	}
+	for _, bad := range []string{"[]", "null", "1", "{}{}"} {
+		in.Content = []byte(bad)
+		if _, err := in.Normalize(); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	in.Content = []byte(`{"x":"` + strings.Repeat("x", 65528) + `"}`)
+	if _, err := in.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	in.Content = []byte(`{"x":"` + strings.Repeat("x", 65529) + `"}`)
+	if _, err := in.Normalize(); err != ErrInteractiveContentTooLarge {
+		t.Fatal(err)
+	}
+	in.Content = []byte("{}")
+	in.ExpectedRevision = nil
+	if _, err := in.Normalize(); err == nil {
+		t.Fatal("missing revision")
+	}
+}

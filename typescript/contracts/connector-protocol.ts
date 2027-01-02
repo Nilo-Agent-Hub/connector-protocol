@@ -127,6 +127,7 @@ export const connectorCapabilityLabels: Readonly<Record<string, string>> = {
   'bot.self': '查看和更新当前助手手上的事',
   'space.issues.v1': '读写空间开放事项与协作',
   'turn.artifacts': '声明并交付本轮产物文件',
+  'interactive.state': '发布交互画板内容',
   'conversation.read': '读取会话列表与消息内容',
   'stickers': '使用与注册贴纸',
 };

@@ -106,9 +106,13 @@ when `channel.attachments` is approved, fall back to `files.write` live referenc
 for oversized files when available, and bind the resulting `attachmentIds` onto
 the turn's reply without emitting separate standalone chat messages. In NCP 1.4,
 `agent_hub_present_files` adds optional interactive artifact metadata (`appId`,
-`summary`, `assets`, `capabilities`) for `role: "interactive"`, delivered as
+`summary`, `presentation`, `agentState`, `assets`, `capabilities`) for `role: "interactive"`, delivered as
 write-once `attachmentArtifacts` on message bindings and rendered through the
 `nilo.app/v1` runtime bridge (see [INTERACTIVE_APPS.md](INTERACTIVE_APPS.md)).
+
+`interactive.state` is a separate, explicitly granted host-tool capability
+for `agent_hub_app_state`. See the [interactive state contract](INTERACTIVE_APPS.md#connector-interface)
+for the current-conversation read and idempotent publication routes.
 
 `conversation.read` publishes `agent_hub_conversations` and
 `agent_hub_conversation_messages`, letting an agent inspect non-deleted

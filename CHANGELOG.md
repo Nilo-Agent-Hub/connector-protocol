@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Optional inline placement, size hints and a separately granted interactive.state connector tool support versioned content updates while keeping guest view state private. Existing manifests and unshared apps retain their behavior.
+
 The optional notify tool accepts grouped updates, summaries, categories, HTTPS links and two additional priorities after feature negotiation. The existing manifest and legacy calls are unchanged.
 
 NCP 2 `message.commit` accepts optional rich body fields (`kind`, `label`, `proactive`, `process`, `runtimeActivity`) when the Hub lists `commit.rich.v1`, and an optional `clientMessageId`. Plain commits are unchanged.

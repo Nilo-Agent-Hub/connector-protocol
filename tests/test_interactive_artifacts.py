@@ -79,6 +79,23 @@ class InteractiveArtifactsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ncp.validate_interactive_message_context({"artifactAttachmentId": id1, "extra": 1})
 
+    def test_scoped_publication(self):
+        default = ncp.normalize_attachment_artifact({"role": "interactive"})["app"]
+        self.assertEqual((default["presentation"], default["agentState"]), ("card", "none"))
+        for bad in [{"presentation": "stage"}, {"agentState": "publish"}, {"agentState": "read"}]:
+            with self.assertRaises(ValueError):
+                ncp.normalize_attachment_artifact({"role": "interactive", "app": bad})
+        get = dict(action="get", artifactAttachmentId="aaaaaaaa-1111-4111-8111-111111111111")
+        self.assertEqual(ncp.validate_app_state_args(get), get)
+        args = dict(action="publish", artifactAttachmentId="aaaaaaaa-1111-4111-8111-111111111111",
+                    operationId="op-1", expectedVersion=1, expectedRevision=0, content={"x": "x"*65528})
+        self.assertEqual(ncp.validate_app_state_args(args), args)
+        for extra in [dict(content={"x": "x"*65529}), dict(content=[]), dict(expectedVersion=0),
+                      dict(expectedRevision=True), dict(action="get"), dict(operationId="a b"),
+                      dict(conversationId="foreign"), dict(stateKey="app:other")]:
+            with self.assertRaises(ValueError):
+                ncp.validate_app_state_args({**args, **extra})
+
 
 if __name__ == "__main__":
     unittest.main()

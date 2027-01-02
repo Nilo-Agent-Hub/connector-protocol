@@ -57,7 +57,7 @@
     "capabilities": {
       "type": "array",
       "minItems": 2,
-      "maxItems": 25,
+      "maxItems": 28,
       "uniqueItems": true,
       "items": {
         "enum": [
@@ -87,7 +87,8 @@
           "space.issues.v1",
           "bot.self",
           "turn.artifacts",
-          "conversation.read"
+          "conversation.read",
+          "interactive.state"
         ]
       },
       "allOf": [

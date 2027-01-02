@@ -117,7 +117,12 @@ export interface InteractiveAssetRef {
   alias?: string;
 }
 
-export interface InteractiveArtifactMeta {
+export interface InteractiveAppOptions {
+  presentation?: 'card' | 'inline';
+  agentState?: 'none' | 'publish';
+}
+
+export interface InteractiveArtifactMeta extends InteractiveAppOptions {
   appId?: string;
   summary?: string;
   /** 1-based immutable version assigned at bind time within (conversationId, appId). */
@@ -129,7 +134,7 @@ export interface InteractiveArtifactMeta {
 export interface AttachmentArtifactInput {
   title?: string;
   role?: ArtifactRole;
-  app?: {
+  app?: InteractiveAppOptions & {
     appId?: string;
     summary?: string;
     capabilities?: InteractiveCapability[];

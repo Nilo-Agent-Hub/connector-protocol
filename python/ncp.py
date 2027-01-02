@@ -49,6 +49,7 @@ INTERACTIVE_MAX_ASSET_REFS = 50
 INTERACTIVE_MAX_CAPABILITIES = 16
 INTERACTIVE_MAX_HTML_BYTES = 2 * 1024 * 1024
 INTERACTIVE_MAX_MEDIA_BYTES = 16 * 1024 * 1024
+INTERACTIVE_MAX_CONTENT_BYTES = 64 * 1024
 INTERACTIVE_MAX_STATE_BYTES = 256 * 1024
 INTERACTIVE_MAX_CONTEXT_BYTES = 16 * 1024
 _INTERACTIVE_APP_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -202,11 +203,11 @@ def normalize_attachment_artifact(value: dict) -> dict:
         if not out:
             raise ValueError("attachmentArtifact")
         if role == "interactive":
-            out["app"] = {"capabilities": sorted(INTERACTIVE_DEFAULT_CAPABILITIES)}
+            out["app"] = {"presentation": "card", "agentState": "none", "capabilities": sorted(INTERACTIVE_DEFAULT_CAPABILITIES)}
         return out
     if role != "interactive" or not isinstance(raw_app, dict):
         raise ValueError("app")
-    if not set(raw_app) <= {"appId", "summary", "capabilities", "assetIds", "assetAliases"}:
+    if not set(raw_app) <= {"appId", "summary", "capabilities", "assetIds", "assetAliases", "presentation", "agentState"}:
         raise ValueError("app")
     app: dict = {}
     if "appId" in raw_app and raw_app["appId"] is not None:
@@ -214,6 +215,12 @@ def normalize_attachment_artifact(value: dict) -> dict:
         if not _INTERACTIVE_APP_ID.fullmatch(app_id):
             raise ValueError("appId")
         app["appId"] = app_id
+    app["presentation"] = raw_app.get("presentation", "card")
+    app["agentState"] = raw_app.get("agentState", "none")
+    if app["presentation"] not in ("card", "inline"):
+        raise ValueError("presentation")
+    if app["agentState"] not in ("none", "publish") or (app["agentState"] == "publish" and not app.get("appId")):
+        raise ValueError("agentState")
     if "summary" in raw_app and raw_app["summary"] is not None:
         summary = raw_app["summary"].strip() if isinstance(raw_app["summary"], str) else None
         if not _valid_display_line(summary, 200):
@@ -263,6 +270,33 @@ def normalize_attachment_artifact(value: dict) -> dict:
             app["assetAliases"] = aliases
     out["app"] = app
     return out
+
+
+def validate_app_state_args(value: dict) -> dict:
+    """Check model arguments before adding the current conversation."""
+    if not isinstance(value, dict) or value.get("action") not in ("get", "publish"):
+        raise ValueError("action")
+    aid = value.get("artifactAttachmentId")
+    if not isinstance(aid, str) or not _CANONICAL_UUID.fullmatch(aid):
+        raise ValueError("artifactAttachmentId")
+    keys = {"action", "artifactAttachmentId"}
+    if value["action"] == "publish":
+        keys.update(("operationId", "expectedVersion", "expectedRevision", "content"))
+        op = value.get("operationId")
+        if not isinstance(op, str) or not re.fullmatch(r"[!-~]{1,128}", op):
+            raise ValueError("operationId")
+        for key, low, high in (("expectedVersion", 1, 2**31 - 1), ("expectedRevision", 0, 2**53 - 1)):
+            if type(value.get(key)) is not int or not low <= value[key] <= high:
+                raise ValueError(key)
+        content = value.get("content")
+        if not isinstance(content, dict):
+            raise ValueError("content")
+        encoded = json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if len(encoded.encode()) > INTERACTIVE_MAX_CONTENT_BYTES:
+            raise ValueError("state_too_large")
+    if set(value) != keys:
+        raise ValueError("appState")
+    return {**value, "artifactAttachmentId": aid.lower()}
 
 
 def validate_interactive_message_context(value: dict) -> dict:
