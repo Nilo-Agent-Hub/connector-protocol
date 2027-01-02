@@ -57,7 +57,7 @@
     "capabilities": {
       "type": "array",
       "minItems": 2,
-      "maxItems": 26,
+      "maxItems": 28,
       "uniqueItems": true,
       "items": {
         "enum": [

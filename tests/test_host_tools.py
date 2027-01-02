@@ -12,6 +12,7 @@ class HostCatalogTests(unittest.TestCase):
     def test_every_new_declaration_has_canonical_tools(self):
         schema = json.loads((ROOT / "manifest.schema.json").read_bytes())
         current = schema["properties"]["capabilities"]["items"]["enum"]
+        self.assertEqual(schema["properties"]["capabilities"]["maxItems"], len(set(current)))
         previous = schema["allOf"][-1]["then"]["properties"]["capabilities"]["items"]["enum"]
         catalog = json.loads((ROOT / "tools/catalog.json").read_bytes())
         self.assertEqual(set(current) - set(previous), set(catalog))
