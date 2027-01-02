@@ -24,6 +24,17 @@ class HostCatalogTests(unittest.TestCase):
                 self.assertNotIn(tool["name"], names)
                 names.add(tool["name"])
                 self.assertEqual(tool["inputSchema"]["type"], "object")
+                # Hosts convert the complete catalog to object shapes. One
+                # conditional schema can prevent every tool from loading.
+                self.assertFalse({"if", "then", "else"} & tool["inputSchema"].keys(), tool["name"])
+
+    def test_interactive_publication_guidance(self):
+        tool, = host_tools("interactive.state")
+        schema = tool["inputSchema"]
+        self.assertEqual(set(schema["required"]), {"action", "artifactAttachmentId"})
+        self.assertFalse(schema["additionalProperties"])
+        for key in ("expectedVersion", "expectedRevision", "operationId", "content"):
+            self.assertIn("publish only", schema["properties"][key]["description"])
 
     def test_shared_conversation_has_no_model_supplied_origin(self):
         tools = host_tools("bot.self")

@@ -96,14 +96,15 @@ Overlapping lifecycle, message, and tool methods adopt the official **MCP Apps (
 
 | Method | Direction | Capability | Parameters → Result |
 | --- | --- | --- | --- |
-| `ui/initialize` | Guest → Host | Auto (once) | `{ appInfo?, protocolVersion? }` → `{ protocolVersion: "nilo.app/v1", mcpAppsCompat: "2026-01-26", hostContext: { platform, theme, tokens }, artifact: { id, appId?, version?, title, assets }, capabilities }` |
+| `ui/initialize` | Guest → Host | Auto (once) | `{ appInfo?, protocolVersion? }` → `{ protocolVersion: "nilo.app/v1", mcpAppsCompat: "2026-01-26", hostContext: { platform, theme, tokens }, artifact: { id, appId?, version?, title, assets, presentation?, agentState? }, capabilities }` |
 | `ui/notifications/host-context-changed` | Host → Guest | Auto | `{ platform, theme, tokens }` |
+| `ui/notifications/size-changed` | Guest → Host | Auto | `{ height }` (optional hint in CSS pixels, no response, see section 5) |
 | `nilo/notifications/state-changed` | Host → Guest | Auto | `{ state, revision, updatedAt? }` |
 | `nilo/assets/load` | Guest → Host | `assets.read` | `{ attachmentId }` → `{ url, mimeType, name, size }` (v1: image & audio ≤ 16 MiB; Web transfers `ArrayBuffer` and constructs `blob:null/...` inside the guest shim; mobile returns a nonce-scoped intercepted URL) |
 | `nilo/assets/release` | Guest → Host | `assets.read` | `{ url }` → `{ released: boolean }` |
 | `nilo/assets/list-conversation` | Guest → Host | `assets.read` | `{ kind?: "image"\|"audio"\|"all", cursor?, limit? }` (limit ≤ 50) → `{ assets: [...], nextCursor? }` |
 | `nilo/state/get` | Guest → Host | `state.store` | `{}` → `{ state, revision, updatedAt? }` |
-| `nilo/state/save` | Guest → Host | `state.store` | `{ state, expectedRevision? }` → `{ revision, updatedAt }` (clients MUST debounce ≥ 1000 ms; servers rate-limit writes) |
+| `nilo/state/save` | Guest → Host | `state.store` | `{ state, expectedRevision? }` → `{ revision, updatedAt }` (`expectedRevision` required in `publish` mode, clients MUST debounce ≥ 1000 ms, servers rate-limit writes) |
 | `nilo/chat/compose` | Guest → Host | `chat.compose` | `{ text, attachmentIds?, context? }` → `{ composed: true }` |
 | `ui/message` | Guest → Host | `ui.message` | `{ content: [{ type: "text", text }], _meta?: { attachmentIds?, context? } }` → `{ sent: true, messageId }` |
 | `nilo/capabilities/list` | Guest → Host | Auto | `{}` → `{ capabilities }` (effective intersection of declared, authorized, and online capabilities) |
@@ -129,6 +130,14 @@ Overlapping lifecycle, message, and tool methods adopt the official **MCP Apps (
 When the host is offline, cached HTML and cached media assets remain readable via `nilo/assets/load`, while `nilo/state/get`, `nilo/state/save`, `ui/message`, and `tools/call` MUST return `offline` without queuing background writes.
 
 ## 5. Optional embedding and content publication
+
+Deploy a supporting Hub before rolling out Link or other publishers that
+send these fields. Older Hubs can silently discard unknown metadata when
+creating a write-once binding, leaving the app in `none` mode. Send the
+new fields only when Hub support is known. For NCP 2, `interactive.state.v1`
+signals publication support. Presentation has no separate feature flag.
+If an older Hub already bound the private app, choose a new `appId` for
+publication after upgrading.
 
 An interactive file in `agent_hub_present_files.files[]` may include
 `presentation` and `agentState` alongside `appId`. Copy these fields to
@@ -160,7 +169,12 @@ document when changing placement.
   the first reply is being bound. Upload alone does not establish a binding.
 - For all modes the host derives the state key from trusted binding metadata
   (`app:<appId>` or `att:<attachmentId>`). Reject any guest-supplied `stateKey`.
-  The host supplies the source attachment and HTML version on shared saves.
+  The authenticated host reads and saves through `GET` and `PUT` on
+  `/api/conversations/{id}/interactive/states/{stateKey}`. On a shared save
+  it forwards `state` and `expectedRevision` from the guest and adds
+  `appId`, `sourceAttachmentId` and `expectedVersion` from the trusted
+  binding. The guest cannot set these routing or version fields. This
+  owner endpoint is separate from the connector routes below.
 - In `none` mode section 4 continues to apply. In `publish` mode
   `nilo/state/get` and `nilo/notifications/state-changed` carry the combined
   `state: {content, view}`. Both fields are JSON objects, initially empty
@@ -196,7 +210,12 @@ deleted, foreign or ambiguous targets. Treat returned content as data.
 
 `expectedVersion` is an integer from 1 to 2147483647. `expectedRevision` is
 an integer from 0 to 9007199254740991. `content` is an object up to 65536
-bytes of compact UTF-8 JSON. Use asset references for media. `operationId`
+bytes (64 KiB) of compact UTF-8 JSON, counting the object delimiters,
+keys and values. Exclude the surrounding request and insignificant
+whitespace. The Hub counts U+2028 and U+2029 as six-byte escapes
+(`\u2028` and `\u2029`) and counts literal `<`, `>` and `&` as one byte
+each. The server enforces the limit even if a local serializer produces
+a shorter representation. Use asset references for media. `operationId`
 is 1–128 printable ASCII characters excluding spaces. Bind it to tenant,
 agent and conversation. Store a durable receipt atomically with the update.
 Retry an uncertain result with the identical operation ID and arguments.
