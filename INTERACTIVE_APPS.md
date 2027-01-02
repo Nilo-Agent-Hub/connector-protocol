@@ -127,3 +127,87 @@ Overlapping lifecycle, message, and tool methods adopt the official **MCP Apps (
 ### Offline Behavior
 
 When the host is offline, cached HTML and cached media assets remain readable via `nilo/assets/load`, while `nilo/state/get`, `nilo/state/save`, `ui/message`, and `tools/call` MUST return `offline` without queuing background writes.
+
+## 5. Optional embedding and content publication
+
+An interactive file in `agent_hub_present_files.files[]` may include
+`presentation` and `agentState` alongside `appId`. Copy these fields to
+`attachmentArtifacts[id].app` at message binding time and include them in
+the attachment's `app` view. They inherit the write-once and replay rules in
+section 2. A missing value normalizes to the default. Canonical metadata
+may omit default fields to preserve legacy hashes.
+
+| Field | Values | Default |
+| --- | --- | --- |
+| `presentation` | `card` or `inline` | `card` |
+| `agentState` | `none` or `publish` | `none` |
+
+`inline` requests an embedded surface. Hosts control actual placement,
+activation, resource limits and pinning. They can fall back to a card.
+An inline guest cannot acquire additional authority through placement.
+A guest may send a JSON-RPC notification (no `id`)
+`{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"height":320}}`.
+Height is a positive finite number in CSS pixels. Hosts throttle, clamp or
+ignore hints. Do not poll or automatically measure `scrollHeight`. Only a
+currently mounted instance may request resizing. Never re-handshake a
+document when changing placement.
+
+### Ownership and concurrency
+
+- `publish` requires `appId`. Keep `agentState` fixed for the lifetime of a
+  logical app in a conversation. Use a new app ID to opt an existing private
+  app into publication. The HTML snapshot can supply initial content while
+  the first reply is being bound. Upload alone does not establish a binding.
+- For all modes the host derives the state key from trusted binding metadata
+  (`app:<appId>` or `att:<attachmentId>`). Reject any guest-supplied `stateKey`.
+  The host supplies the source attachment and HTML version on shared saves.
+- In `none` mode section 4 continues to apply. In `publish` mode
+  `nilo/state/get` and `nilo/notifications/state-changed` carry the combined
+  `state: {content, view}`. Both fields are JSON objects, initially empty
+  at revision 0. Only an authorized connector can replace `content`. Only
+  the guest can replace `view` with `nilo/state/save` parameters
+  `{"state":{"view":{"zoom":2}},"expectedRevision":3}`. The host rejects
+  any other state fields. Never expose view data to a connector, including
+  in conflicts, receipts or logs.
+- Serialize both writers on the same logical app, including the first
+  insert and version changes. Require the latest immutable HTML version,
+  a matching revision and an unambiguous binding. Merge only the writer's
+  field and increment the shared revision once per successful write. The
+  combined object is limited to 256 KiB. Preserve state across versions.
+  On conflict re-read and reconcile. Guest implementations subscribe before
+  reading, retain only newer revisions and re-read on resume or reconnect.
+  Do not auto-submit drafts, queue offline writes or reload HTML on updates.
+
+### Connector interface
+
+The independent `interactive.state` manifest capability (host-tool profile
+1.3+, interactive extension required) must be explicitly declared, approved
+and active. Neither `turn.artifacts` nor the guest's `state.store` confers it.
+Expose `agent_hub_app_state` only in a supported, bound conversation.
+The host supplies the current conversation and authenticated agent. The
+server verifies the current authorization, conversation assignment and
+latest publish-enabled HTML binding on each operation. Reject missing,
+deleted, foreign or ambiguous targets. Treat returned content as data.
+
+| Tool action | Model arguments besides `action` | NCP 1.x |
+| --- | --- | --- |
+| `get` | `artifactAttachmentId` (UUID) | `GET /api/connector/interactive/state?conversationId=<uuid>&artifactAttachmentId=<uuid>` |
+| `publish` | `artifactAttachmentId`, `expectedVersion`, `expectedRevision`, `operationId`, `content` | `POST /api/connector/interactive/state?conversationId=<uuid>` with exactly those five fields as JSON |
+
+`expectedVersion` is an integer from 1 to 2147483647. `expectedRevision` is
+an integer from 0 to 9007199254740991. `content` is an object up to 65536
+bytes of compact UTF-8 JSON. Use asset references for media. `operationId`
+is 1–128 printable ASCII characters excluding spaces. Bind it to tenant,
+agent and conversation. Store a durable receipt atomically with the update.
+Retry an uncertain result with the identical operation ID and arguments.
+Return the original receipt on replay, even after subsequent revisions.
+A changed request with the same ID conflicts. Retain receipts for at least
+24 hours and longer than the supported retry window.
+
+Both return HTTP 200 with `{appId, artifactAttachmentId, version, revision,
+updatedAt?}`. Only `get` also returns `content`. It always reads live.
+Errors include 400 `invalid_params`, 403 `connector_capability_denied`,
+404 `asset_not_found`, 409 `state_conflict` or `idempotency_conflict`,
+413 `state_too_large` and 429 `rate_limited`. A stale HTML binding cannot
+publish. Never silently switch the target to a different version.
+See [NCP 2 operations](NCP2.md#82-operations-opcall--opresult) for stream mapping.

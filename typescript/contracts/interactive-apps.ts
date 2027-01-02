@@ -64,6 +64,8 @@ export interface InteractiveInitializeResult {
   artifact: {
     id: string;
     appId?: string;
+    presentation?: 'card' | 'inline';
+    agentState?: 'none' | 'publish';
     version?: number;
     title: string;
     assets: InteractiveAssetRef[];
@@ -181,4 +183,71 @@ export interface InteractiveJsonRpcResponse<R = unknown> {
   id: string | number;
   result?: R;
   error?: InteractiveJsonRpcError;
+}
+
+export type InteractiveGuestNotification = {
+  jsonrpc: '2.0';
+  method: 'ui/notifications/size-changed';
+  params: { height: number };
+};
+
+export type InteractiveSharedState = {
+  content: Record<string, unknown>;
+  view: Record<string, unknown>;
+};
+export type InteractiveViewSaveParams = {
+  state: Pick<InteractiveSharedState, 'view'>;
+  expectedRevision: number;
+};
+
+export type AppStateArgs =
+  | { action: 'get'; artifactAttachmentId: string }
+  | { action: 'publish'; artifactAttachmentId: string; expectedVersion: number;
+      expectedRevision: number; operationId: string; content: Record<string, unknown> };
+
+export interface AppStateReceipt {
+  appId: string;
+  artifactAttachmentId: string;
+  version: number;
+  revision: number;
+  updatedAt?: string;
+}
+
+export interface AppStateRead extends AppStateReceipt {
+  content: Record<string, unknown>;
+}
+
+export function normalizeInteractiveOptions(app: {
+  appId?: string; presentation?: unknown; agentState?: unknown;
+}) {
+  const { presentation = 'card', agentState = 'none' } = app;
+  if (presentation !== 'card' && presentation !== 'inline') throw new TypeError('presentation');
+  if (agentState !== 'none' && (agentState !== 'publish' || !app.appId ||
+      !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(app.appId))) throw new TypeError('agentState');
+  return { presentation, agentState } as const;
+}
+
+export const INTERACTIVE_MAX_CONTENT_BYTES = 64 * 1024;
+
+export function validateAppStateArgs(raw: unknown): AppStateArgs {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new TypeError('appState');
+  const obj = raw as Record<string, unknown>;
+  const { action, artifactAttachmentId, expectedVersion, expectedRevision, operationId, content } = obj;
+  if (typeof artifactAttachmentId !== 'string' ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(artifactAttachmentId)) {
+    throw new TypeError('artifactAttachmentId');
+  }
+  const id = artifactAttachmentId.toLowerCase();
+  if (action === 'get' && Object.keys(obj).length === 2) return { action, artifactAttachmentId: id };
+  if (action !== 'publish' || Object.keys(obj).length !== 6 ||
+      typeof expectedVersion !== 'number' || !Number.isInteger(expectedVersion) ||
+      expectedVersion < 1 || expectedVersion > 2147483647 ||
+      typeof expectedRevision !== 'number' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
+      typeof operationId !== 'string' || !/^[!-~]{1,128}$/.test(operationId) ||
+      !content || typeof content !== 'object' || Array.isArray(content)) throw new TypeError('appState');
+  const encoded = JSON.stringify(content);
+  if (!encoded?.startsWith('{')) throw new TypeError('content');
+  if (new TextEncoder().encode(encoded).length > INTERACTIVE_MAX_CONTENT_BYTES) throw new RangeError('state_too_large');
+  return { action, artifactAttachmentId: id, operationId, expectedVersion, expectedRevision,
+    content: content as Record<string, unknown> };
 }

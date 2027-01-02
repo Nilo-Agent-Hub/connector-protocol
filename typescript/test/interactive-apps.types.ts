@@ -17,6 +17,8 @@ const attachment: Attachment = {
   role: 'interactive',
   app: {
     appId: 'storyboard-canvas',
+    presentation: 'inline',
+    agentState: 'publish',
     summary: '6 frames',
     version: 2,
     capabilities: ['assets.read', 'chat.compose', 'state.store', 'media.image.generate'],
@@ -37,6 +39,8 @@ const bindInput: AttachmentArtifactInput = {
   role: 'interactive',
   app: {
     appId: 'storyboard-canvas',
+    presentation: 'inline',
+    agentState: 'publish',
     capabilities: ['ui.message', 'media.image.generate'],
     assetIds: ['22222222-2222-4222-8222-222222222222'],
   },

@@ -280,6 +280,7 @@ feature is absent. Standard feature names:
 | `runtime.poll` | Hub wakes the host on demand via `rpc.call runtime.poll` for non-pushed runtime requests, allowing slow fallback polling instead of frequent control polls. |
 | `runtime.report.quiet` | Hub retains unchanged runtime reports across minutes so the host suppresses identical reports until state changes or the refresh interval elapses. |
 | `commit.rich.v1` | Hub accepts rich fields and detailed refusal codes on `message.commit` (section 8.1). |
+| `interactive.state.v1` | Supports scoped interactive state reads and publications (section 8.2). |
 | `op.read.v1` | Hub answers unrecorded read `op.call` operations (section 8.2). |
 | `op.report.v1` | Hub answers unrecorded state-report `op.call` operations (section 8.2). |
 
@@ -846,6 +847,23 @@ Everything else is an operation with a request and one result:
 
 Unknown `op`: `ok:false, code:"unknown_op"`. A Hub that has not implemented
 an op MUST return `code:"unavailable"`, never a fake success.
+
+#### Scoped interactive state
+
+Negotiate `interactive.state.v1` for both operations and `op.read.v1` for
+reads. The [interactive contract](INTERACTIVE_APPS.md#connector-interface)
+defines authorization, limits, results, errors and replay. Use the same
+NCP 1.x routes on peers supporting only that interface. Never change
+transport after an uncertain publish until its result is recovered.
+
+| Operation | Class | Exact `args` |
+| --- | --- | --- |
+| `interactive.state.get` | unrecorded read | `conversationId`, `artifactAttachmentId` |
+| `interactive.state.publish` | write | `conversationId`, `artifactAttachmentId`, `expectedVersion`, `expectedRevision`, `operationId`, `content` |
+
+Supply the source `conversationId` from the active turn. Publish requires a
+stable frame `idempotencyKey` in addition to the logical `operationId`.
+Return the HTTP result unchanged. Never include private view state.
 
 #### Write operation payload fields
 

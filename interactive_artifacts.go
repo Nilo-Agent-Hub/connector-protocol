@@ -24,6 +24,9 @@ const (
 	InteractiveMaxMediaBytes   = 16 * 1024 * 1024
 	InteractiveMaxStateBytes   = 256 * 1024
 	InteractiveMaxContextBytes = 16 * 1024
+	InteractiveMaxContentBytes = 64 * 1024
+	InteractiveStateCapability = "interactive.state"
+	InteractiveStateFeature    = "interactive.state.v1"
 )
 
 var (
@@ -66,6 +69,8 @@ type InteractiveAssetBinding struct {
 
 // InteractiveAppInput carries interactive metadata attached at message bind time.
 type InteractiveAppInput struct {
+	Presentation string                    `json:"presentation,omitempty"`
+	AgentState   string                    `json:"agentState,omitempty"`
 	AppID        string                    `json:"appId,omitempty"`
 	Summary      string                    `json:"summary,omitempty"`
 	Capabilities []string                  `json:"capabilities,omitempty"`
@@ -121,6 +126,7 @@ func NormalizeAndValidateAttachmentArtifact(input AttachmentArtifactInput) (Atta
 		if out.Role == "interactive" {
 			out.App = &InteractiveAppInput{
 				Capabilities: slices.Clone(InteractiveDefaultCapabilities),
+				Presentation: "card", AgentState: "none",
 			}
 		}
 		return out, nil
@@ -129,8 +135,22 @@ func NormalizeAndValidateAttachmentArtifact(input AttachmentArtifactInput) (Atta
 		return AttachmentArtifactInput{}, fmt.Errorf("app metadata requires role=interactive")
 	}
 	app := &InteractiveAppInput{
-		AppID:   strings.TrimSpace(input.App.AppID),
-		Summary: strings.TrimSpace(input.App.Summary),
+		Presentation: input.App.Presentation,
+		AgentState:   input.App.AgentState,
+		AppID:        strings.TrimSpace(input.App.AppID),
+		Summary:      strings.TrimSpace(input.App.Summary),
+	}
+	if app.Presentation == "" {
+		app.Presentation = "card"
+	}
+	if app.AgentState == "" {
+		app.AgentState = "none"
+	}
+	if app.Presentation != "card" && app.Presentation != "inline" {
+		return AttachmentArtifactInput{}, fmt.Errorf("invalid interactive presentation")
+	}
+	if app.AgentState != "none" && (app.AgentState != "publish" || app.AppID == "") {
+		return AttachmentArtifactInput{}, fmt.Errorf("invalid interactive agentState or missing appId")
 	}
 	if app.AppID != "" && !interactiveAppIDPattern.MatchString(app.AppID) {
 		return AttachmentArtifactInput{}, fmt.Errorf("invalid interactive appId")
@@ -209,6 +229,15 @@ func CanonicalArtifactMetaJSON(input AttachmentArtifactInput) ([]byte, error) {
 	normalized, err := NormalizeAndValidateAttachmentArtifact(input)
 	if err != nil {
 		return nil, err
+	}
+	// Preserve the pre-extension representation when hashing legacy metadata.
+	if normalized.App != nil {
+		if normalized.App.Presentation == "card" {
+			normalized.App.Presentation = ""
+		}
+		if normalized.App.AgentState == "none" {
+			normalized.App.AgentState = ""
+		}
 	}
 	return json.Marshal(normalized)
 }
